@@ -759,49 +759,24 @@ function drawAimGuideline(ctx: CanvasRenderingContext2D, preview: AimPreview) {
       ctx.lineTo(preview.endX - r, preview.endY + r);
       ctx.stroke();
     } else if (preview.targetEndX !== undefined && preview.targetEndY !== undefined) {
-      const lockedPocket = preview.targetPocketId !== null && preview.targetPocketId !== undefined;
-
-      // Object ball predicted line (extended up to pocket/rail/blocking ball)
+      // Clean fading object ball trajectory (no pocket lock cheat glow)
       const grad = ctx.createLinearGradient(
         preview.hitBallX,
         preview.hitBallY,
         preview.targetEndX,
         preview.targetEndY
       );
-      if (lockedPocket) {
-        grad.addColorStop(0, 'rgba(255, 255, 255, 0.96)');
-        grad.addColorStop(0.65, 'rgba(253, 224, 71, 0.9)');
-        grad.addColorStop(1, 'rgba(245, 158, 11, 0.85)');
-      } else {
-        grad.addColorStop(0, 'rgba(255, 255, 255, 0.94)');
-        grad.addColorStop(1, 'rgba(255, 255, 255, 0.2)');
-      }
+      grad.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
+      grad.addColorStop(1, 'rgba(255, 255, 255, 0.08)');
 
       ctx.strokeStyle = grad;
-      ctx.lineWidth = lockedPocket ? 2.8 : 2.4;
+      ctx.lineWidth = 2.3;
       ctx.beginPath();
       ctx.moveTo(preview.hitBallX, preview.hitBallY);
       ctx.lineTo(preview.targetEndX, preview.targetEndY);
       ctx.stroke();
 
-      // Subtle target endpoint marker (glowing pocket lock ring or impact dot)
-      if (lockedPocket) {
-        const pocket = POCKETS[preview.targetPocketId!];
-        if (pocket) {
-          ctx.beginPath();
-          ctx.arc(pocket.x, pocket.y, pocket.radius - 3, 0, Math.PI * 2);
-          ctx.strokeStyle = 'rgba(251, 191, 36, 0.82)';
-          ctx.lineWidth = 2.2;
-          ctx.stroke();
-        }
-      } else {
-        ctx.beginPath();
-        ctx.arc(preview.targetEndX, preview.targetEndY, 3, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
-        ctx.fill();
-      }
-
-      // Spin-reactive Cue Ball post-impact trajectory (Follow / Draw / Deflection)
+      // Subtle spin-reactive Cue Ball post-impact trajectory (Follow / Draw / Deflection)
       if (
         preview.cueDeflectEndX !== undefined &&
         preview.cueDeflectEndY !== undefined &&
@@ -814,35 +789,22 @@ function drawAimGuideline(ctx: CanvasRenderingContext2D, preview: AimPreview) {
           preview.cueDeflectEndY
         );
 
-        if (preview.cueScratchRisk) {
-          cueGrad.addColorStop(0, 'rgba(248, 113, 113, 0.95)');
-          cueGrad.addColorStop(1, 'rgba(239, 68, 68, 0.35)');
-        } else if (preview.hasSpinEffect) {
-          cueGrad.addColorStop(0, 'rgba(251, 191, 36, 0.95)');
-          cueGrad.addColorStop(1, 'rgba(251, 191, 36, 0.25)');
+        if (preview.hasSpinEffect) {
+          cueGrad.addColorStop(0, 'rgba(251, 191, 36, 0.85)');
+          cueGrad.addColorStop(1, 'rgba(251, 191, 36, 0.12)');
         } else {
-          cueGrad.addColorStop(0, 'rgba(255, 255, 255, 0.72)');
-          cueGrad.addColorStop(1, 'rgba(255, 255, 255, 0.16)');
+          cueGrad.addColorStop(0, 'rgba(255, 255, 255, 0.62)');
+          cueGrad.addColorStop(1, 'rgba(255, 255, 255, 0.08)');
         }
 
         ctx.strokeStyle = cueGrad;
-        ctx.lineWidth = preview.hasSpinEffect || preview.cueScratchRisk ? 2.2 : 1.7;
-        ctx.setLineDash([5, 4]);
+        ctx.lineWidth = preview.hasSpinEffect ? 1.9 : 1.5;
+        ctx.setLineDash([4, 4]);
         ctx.beginPath();
         ctx.moveTo(preview.endX, preview.endY);
         ctx.lineTo(preview.cueDeflectEndX, preview.cueDeflectEndY);
         ctx.stroke();
         ctx.setLineDash([]);
-
-        // Small arrowhead / endpoint indicator on cue ball predicted path so Follow vs Draw is unmistakable
-        ctx.beginPath();
-        ctx.arc(preview.cueDeflectEndX, preview.cueDeflectEndY, 3.2, 0, Math.PI * 2);
-        ctx.fillStyle = preview.cueScratchRisk
-          ? '#EF4444'
-          : preview.hasSpinEffect
-          ? '#FBBF24'
-          : 'rgba(255, 255, 255, 0.65)';
-        ctx.fill();
       }
     }
   } else if (
@@ -850,7 +812,7 @@ function drawAimGuideline(ctx: CanvasRenderingContext2D, preview: AimPreview) {
     preview.wallReflectEndX !== undefined &&
     preview.wallReflectEndY !== undefined
   ) {
-    // Extended cushion bank / kick rebound line (bends live with Left/Right English spin)
+    // Subtle cushion rebound preview (bends live with Left/Right English spin)
     const wallGrad = ctx.createLinearGradient(
       preview.endX,
       preview.endY,
@@ -858,26 +820,21 @@ function drawAimGuideline(ctx: CanvasRenderingContext2D, preview: AimPreview) {
       preview.wallReflectEndY
     );
     if (preview.hasSpinEffect) {
-      wallGrad.addColorStop(0, 'rgba(251, 191, 36, 0.9)');
-      wallGrad.addColorStop(1, 'rgba(251, 191, 36, 0.14)');
+      wallGrad.addColorStop(0, 'rgba(251, 191, 36, 0.78)');
+      wallGrad.addColorStop(1, 'rgba(251, 191, 36, 0.08)');
     } else {
-      wallGrad.addColorStop(0, 'rgba(255, 255, 255, 0.7)');
-      wallGrad.addColorStop(1, 'rgba(255, 255, 255, 0.1)');
+      wallGrad.addColorStop(0, 'rgba(255, 255, 255, 0.56)');
+      wallGrad.addColorStop(1, 'rgba(255, 255, 255, 0.06)');
     }
 
     ctx.strokeStyle = wallGrad;
-    ctx.lineWidth = preview.hasSpinEffect ? 2.1 : 1.7;
-    ctx.setLineDash([6, 4]);
+    ctx.lineWidth = preview.hasSpinEffect ? 1.8 : 1.5;
+    ctx.setLineDash([5, 5]);
     ctx.beginPath();
     ctx.moveTo(preview.endX, preview.endY);
     ctx.lineTo(preview.wallReflectEndX, preview.wallReflectEndY);
     ctx.stroke();
     ctx.setLineDash([]);
-
-    ctx.beginPath();
-    ctx.arc(preview.wallReflectEndX, preview.wallReflectEndY, 3, 0, Math.PI * 2);
-    ctx.fillStyle = preview.hasSpinEffect ? '#FBBF24' : 'rgba(255, 255, 255, 0.5)';
-    ctx.fill();
   }
 
   ctx.restore();

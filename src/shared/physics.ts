@@ -775,14 +775,14 @@ export function computeAimPreview(
     const targetDirX = tx / tLen;
     const targetDirY = ty / tLen;
 
-    // Trace object ball trajectory up to pocket, rail, or another ball (up to 380px)
+    // Trace object ball trajectory cleanly (balanced length, stops at rails/balls)
     const targetTrace = tracePredictedSegment(
       balls,
       hitBall.x,
       hitBall.y,
       targetDirX,
       targetDirY,
-      380,
+      245,
       [0, hitBall.id]
     );
 
@@ -810,7 +810,7 @@ export function computeAimPreview(
     if (postSpeed > 0.04) {
       cueDeflectX = postCueVx / postSpeed;
       cueDeflectY = postCueVy / postSpeed;
-      const cueGuideLen = clamp(postSpeed * 190, 26, 185);
+      const cueGuideLen = clamp(postSpeed * 115, 22, 108);
       const cueTrace = tracePredictedSegment(
         balls,
         endX,
@@ -822,7 +822,7 @@ export function computeAimPreview(
       );
       cueDeflectEndX = cueTrace.endX;
       cueDeflectEndY = cueTrace.endY;
-      cueScratchRisk = cueTrace.pocketId !== null;
+      cueScratchRisk = false;
     }
 
     // Check target legality for red-X indicator
@@ -889,7 +889,7 @@ export function computeAimPreview(
   const refX = rvx / rLen;
   const refY = rvy / rLen;
 
-  const wallTrace = tracePredictedSegment(balls, endX, endY, refX, refY, 240, [0]);
+  const wallTrace = tracePredictedSegment(balls, endX, endY, refX, refY, 130, [0]);
 
   return {
     startX: cue.x,

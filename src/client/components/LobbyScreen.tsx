@@ -32,7 +32,8 @@ interface LobbyScreenProps {
   onStartLocalGame: () => void;
 }
 
-const HERO_IMAGE = '/src/assets/images/hero_billiards_lounge_1796136564536.jpg';
+const BASE_URL = import.meta.env.BASE_URL || '/';
+const HERO_IMAGE = `${BASE_URL}src/assets/images/hero_billiards_lounge_1796136564536.jpg`;
 
 const BOT_VENUES: Array<{
   id: BotDifficulty;
@@ -51,7 +52,7 @@ const BOT_VENUES: Array<{
     feltLabel: 'Emerald Cloth',
     recommendedTheme: 'green',
     summary: 'Relaxed pub pacing with forgiving aim scatter for casual warm-up games.',
-    image: '/src/assets/images/venue_london_pub_1796136565654.jpg',
+    image: `${BASE_URL}src/assets/images/venue_london_pub_1796136565654.jpg`,
     fallbackGradient: 'from-emerald-950 via-[#0E281C] to-slate-950',
   },
   {
@@ -61,7 +62,7 @@ const BOT_VENUES: Array<{
     feltLabel: 'Tournament Blue',
     recommendedTheme: 'blue',
     summary: 'Sharp cut angles, scratch avoidance, and consistent multi-ball runs.',
-    image: '/src/assets/images/venue_sydney_arena_1796136568366.jpg',
+    image: `${BASE_URL}src/assets/images/venue_sydney_arena_1796136568366.jpg`,
     fallbackGradient: 'from-sky-950 via-[#0D243C] to-slate-950',
   },
   {
@@ -71,7 +72,7 @@ const BOT_VENUES: Array<{
     feltLabel: 'Royal Burgundy',
     recommendedTheme: 'burgundy',
     summary: 'Pinpoint ghost-ball targeting, bank escapes, and ruthless 8-ball finishes.',
-    image: '/src/assets/images/venue_tokyo_championship_1796136565896.jpg',
+    image: `${BASE_URL}src/assets/images/venue_tokyo_championship_1796136565896.jpg`,
     fallbackGradient: 'from-rose-950 via-[#320D18] to-slate-950',
   },
 ];

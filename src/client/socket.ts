@@ -4,7 +4,8 @@ let socketInstance: Socket | null = null;
 
 export function getSocket(): Socket {
   if (!socketInstance) {
-    socketInstance = io({
+    const serverUrl = (import.meta.env.VITE_SOCKET_URL as string | undefined)?.trim() || undefined;
+    socketInstance = io(serverUrl, {
       autoConnect: true,
       reconnection: true,
       reconnectionAttempts: Infinity,
