@@ -22,6 +22,7 @@ import type {
   BallState,
   ChatEmotePayload,
   GameStateSnapshot,
+  PhysicsTickPayload,
   PlayerSeat,
   ShotParams,
   ShotResolution,
@@ -59,6 +60,7 @@ interface PoolArenaProps {
   mySeat: PlayerSeat | null;
   remoteAim: AimState | null;
   incomingShot: { seat: PlayerSeat; shot: ShotParams; ballsBefore: BallState[]; seq: number } | null;
+  physicsTickListenerRef: React.MutableRefObject<((payload: PhysicsTickPayload) => void) | null>;
   recentEmote: ChatEmotePayload | null;
   muted: boolean;
   onToggleMute: () => void;
@@ -98,6 +100,7 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
   mySeat,
   remoteAim,
   incomingShot,
+  physicsTickListenerRef,
   recentEmote,
   muted,
   onToggleMute,
@@ -149,6 +152,7 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
   mySeatRef.current = mySeat;
 
   const lastAimEmitRef = useRef<number>(0);
+  const lastCueMoveEmitRef = useRef<number>(0);
   const lastShotSeqRef = useRef<number>(0);
 
   const [uiPower, setUiPower] = useState(0);
@@ -221,7 +225,7 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
     (force = false) => {
       if (stateRef.current.mode !== 'online' || !onEmitAim) return;
       const now = performance.now();
-      if (!force && now - lastAimEmitRef.current < 34) return;
+      if (!force && now - lastAimEmitRef.current < 16) return; // 60Hz aim updates
       lastAimEmitRef.current = now;
       onEmitAim({
         angle: aimAngleRef.current,
@@ -245,11 +249,57 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
     soundEngine.playCueStrike(shot.power);
   }, []);
 
+  // Register direct 60Hz authoritative physics:tick consumer (zero React re-render overhead)
+  useEffect(() => {
+    physicsTickListenerRef.current = (payload: PhysicsTickPayload) => {
+      if (stateRef.current.mode !== 'online') return;
+      const prevBalls = ballsRef.current;
+      const now = performance.now();
+
+      for (const nextBall of payload.balls) {
+        if (nextBall.pocketed && nextBall.pocketId !== null) {
+          const prev = prevBalls.find((b) => b.id === nextBall.id);
+          if (prev && !prev.pocketed) {
+            pocketAnimsRef.current.push({
+              ballId: nextBall.id,
+              pocketId: nextBall.pocketId,
+              startX: prev.x,
+              startY: prev.y,
+              startTime: now,
+            });
+          }
+        }
+      }
+
+      ballsRef.current = cloneBalls(payload.balls);
+      if (payload.sounds.length > 0) {
+        soundEngine.playEvents(payload.sounds);
+      }
+    };
+
+    return () => {
+      physicsTickListenerRef.current = null;
+    };
+  }, [physicsTickListenerRef]);
+
   useEffect(() => {
     if (!incomingShot || incomingShot.seq === lastShotSeqRef.current) return;
     lastShotSeqRef.current = incomingShot.seq;
     aimAngleRef.current = incomingShot.shot.angle;
-    beginLocalShotSimulation(incomingShot.shot, incomingShot.ballsBefore);
+
+    if (stateRef.current.mode === 'online') {
+      // Authoritative 60Hz socket stream drives ball positions; trigger strike animation & sound
+      ballsBeforeShotRef.current = cloneBalls(incomingShot.ballsBefore);
+      ballsRef.current = cloneBalls(incomingShot.ballsBefore);
+      physCtxRef.current = null;
+      animatingShotRef.current = true;
+      cueStrikeAnimRef.current = 0.01;
+      powerRef.current = 0;
+      setUiPower(0);
+      soundEngine.playCueStrike(incomingShot.shot.power);
+    } else {
+      beginLocalShotSimulation(incomingShot.shot, incomingShot.ballsBefore);
+    }
   }, [incomingShot, beginLocalShotSimulation]);
 
   const resolveCalledPocketForShot = useCallback((): number | null => {
@@ -480,8 +530,8 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
       if (st.mode === 'online' && mySeatRef.current !== st.currentTurn && remoteAimTargetRef.current) {
         const target = remoteAimTargetRef.current;
         const sm = remoteAimSmoothRef.current;
-        sm.angle += shortestAngleDelta(sm.angle, target.angle) * Math.min(1, frameDt * 14);
-        sm.power += (target.power - sm.power) * Math.min(1, frameDt * 14);
+        sm.angle += shortestAngleDelta(sm.angle, target.angle) * Math.min(1, frameDt * 24);
+        sm.power += (target.power - sm.power) * Math.min(1, frameDt * 24);
         sm.spin = target.spin;
         sm.calledPocket = target.calledPocket;
       }
@@ -814,7 +864,9 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
         cue.x = x;
         cue.y = y;
         cue.pocketed = false;
-        if (st.mode === 'online' && onEmitCueBallMove) {
+        const now = performance.now();
+        if (st.mode === 'online' && onEmitCueBallMove && now - lastCueMoveEmitRef.current >= 16) {
+          lastCueMoveEmitRef.current = now;
           onEmitCueBallMove(x, y, false);
         }
       }

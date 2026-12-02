@@ -6,13 +6,15 @@ import type {
   BotDifficulty,
   ChatEmotePayload,
   GameStateSnapshot,
+  PhysicsTickPayload,
   PlayerSeat,
   ShotParams,
   ShotResolution,
   TableTheme,
 } from './shared/types.ts';
 import { createInitialBalls } from './shared/physics.ts';
-import { getSocket } from './client/socket.ts';
+import { multiplayerClient } from './client/multiplayer.ts';
+import type { TransportMode } from './client/multiplayer.ts';
 import { soundEngine } from './client/sound.ts';
 import { LobbyScreen } from './client/components/LobbyScreen.tsx';
 import { PoolArena } from './client/components/PoolArena.tsx';
@@ -83,14 +85,10 @@ export default function App() {
   const [theme, setTheme] = useState<TableTheme>('blue');
   const [muted, setMuted] = useState(false);
 
-  // Socket & lobby telemetry
-  const [socketConnected, setSocketConnected] = useState(false);
-  const [onlineStats, setOnlineStats] = useState({
-    onlineCount: 1,
-    queueCount: 0,
-    activeRooms: 0,
-  });
-  const [searchingQueue, setSearchingQueue] = useState(false);
+  // Unified online room-code status
+  const [onlineReady, setOnlineReady] = useState(false);
+  const [onlineBusy, setOnlineBusy] = useState(false);
+  const [transportMode, setTransportMode] = useState<TransportMode>('detecting');
   const [roomError, setRoomError] = useState<string | null>(null);
 
   // Initial room code from URL (?room=XXXXXX)
@@ -117,6 +115,9 @@ export default function App() {
     seq: number;
   } | null>(null);
   const [recentEmote, setRecentEmote] = useState<ChatEmotePayload | null>(null);
+
+  // Direct zero-overhead 60Hz physics tick channel into PoolArena canvas ref
+  const physicsTickListenerRef = useRef<((payload: PhysicsTickPayload) => void) | null>(null);
   const shotSeqRef = useRef(0);
   const mySeatRef = useRef<PlayerSeat | null>(null);
   mySeatRef.current = mySeat;
@@ -129,138 +130,75 @@ export default function App() {
     }
   }, [playerName]);
 
-  // Wire up Socket.IO event listeners
+  // Wire unified 60Hz Socket.IO / PeerJS transport
   useEffect(() => {
-    const socket = getSocket();
-
-    const onConnect = () => setSocketConnected(true);
-    const onDisconnect = () => {
-      setSocketConnected(false);
-      setSearchingQueue(false);
-    };
-
-    const onLobbyStats = (stats: {
-      onlineCount: number;
-      queueCount: number;
-      activeRooms: number;
-    }) => {
-      setOnlineStats(stats);
-    };
-
-    const onQueueStatus = (payload: { status: 'searching' | 'idle' }) => {
-      setSearchingQueue(payload.status === 'searching');
-    };
-
-    const onRoomEntered = (payload: {
-      roomId: string;
-      seat: PlayerSeat;
-      state: GameStateSnapshot;
-    }) => {
-      setSearchingQueue(false);
-      setRoomError(null);
-      setMySeat(payload.seat);
-      setGameState(payload.state);
-      setRemoteAim(null);
-      soundEngine.playTurnChime();
-    };
-
-    const onRoomState = (nextState: GameStateSnapshot) => {
-      setGameState((prev) => ({
-        ...nextState,
-        // Preserve local user's chosen felt preference visually
-        theme: prev ? prev.theme : nextState.theme,
-      }));
-    };
-
-    const onRoomError = (payload: { message: string }) => {
-      setRoomError(payload.message);
-      setSearchingQueue(false);
-    };
-
-    const onAimUpdated = (payload: { seat: PlayerSeat; aim: AimState }) => {
-      if (payload.seat !== mySeatRef.current) {
-        setRemoteAim(payload.aim);
-      }
-    };
-
-    const onCueBallUpdated = (payload: { x: number; y: number }) => {
-      setGameState((prev) => {
-        if (!prev) return prev;
-        const balls = prev.balls.map((b) =>
-          b.id === 0 ? { ...b, x: payload.x, y: payload.y, pocketed: false } : b
-        );
-        return { ...prev, balls };
-      });
-    };
-
-    const onShotFired = (payload: {
-      seat: PlayerSeat;
-      shot: ShotParams;
-      ballsBefore: BallState[];
-    }) => {
-      shotSeqRef.current += 1;
-      setIncomingShot({
-        seat: payload.seat,
-        shot: payload.shot,
-        ballsBefore: payload.ballsBefore,
-        seq: shotSeqRef.current,
-      });
-    };
-
-    const onTurnResolved = (payload: {
-      state: GameStateSnapshot;
-      resolution: ShotResolution;
-    }) => {
-      if (payload.resolution.winnerSeat !== null) {
-        soundEngine.playVictory();
-      } else if (payload.resolution.foul) {
-        soundEngine.playFoul();
-      } else if (payload.resolution.nextTurn === mySeatRef.current) {
+    multiplayerClient.setHandlers({
+      onStatusChange: ({ ready, transport, busy }) => {
+        setOnlineReady(ready);
+        setTransportMode(transport);
+        setOnlineBusy(busy);
+      },
+      onRoomEntered: (payload) => {
+        setRoomError(null);
+        setMySeat(payload.seat);
+        setGameState(payload.state);
+        setRemoteAim(null);
         soundEngine.playTurnChime();
-      }
-      setGameState((prev) => ({
-        ...payload.state,
-        theme: prev ? prev.theme : payload.state.theme,
-      }));
-    };
+      },
+      onRoomState: (nextState) => {
+        setGameState((prev) => ({
+          ...nextState,
+          theme: prev ? prev.theme : nextState.theme,
+        }));
+      },
+      onRoomError: (message) => {
+        setRoomError(message);
+      },
+      onAimUpdated: (payload) => {
+        if (payload.seat !== mySeatRef.current) {
+          setRemoteAim(payload.aim);
+        }
+      },
+      onCueBallUpdated: (payload) => {
+        setGameState((prev) => {
+          if (!prev) return prev;
+          const balls = prev.balls.map((b) =>
+            b.id === 0 ? { ...b, x: payload.x, y: payload.y, pocketed: false } : b
+          );
+          return { ...prev, balls };
+        });
+      },
+      onShotFired: (payload) => {
+        shotSeqRef.current += 1;
+        setIncomingShot({
+          seat: payload.seat,
+          shot: payload.shot,
+          ballsBefore: payload.ballsBefore,
+          seq: shotSeqRef.current,
+        });
+      },
+      onPhysicsTick: (payload) => {
+        physicsTickListenerRef.current?.(payload);
+      },
+      onTurnResolved: (payload: { state: GameStateSnapshot; resolution: ShotResolution }) => {
+        if (payload.resolution.winnerSeat !== null) {
+          soundEngine.playVictory();
+        } else if (payload.resolution.foul) {
+          soundEngine.playFoul();
+        } else if (payload.resolution.nextTurn === mySeatRef.current) {
+          soundEngine.playTurnChime();
+        }
+        setGameState((prev) => ({
+          ...payload.state,
+          theme: prev ? prev.theme : payload.state.theme,
+        }));
+      },
+      onChatEmoted: (payload) => {
+        setRecentEmote(payload);
+      },
+    });
 
-    const onChatEmoted = (payload: ChatEmotePayload) => {
-      setRecentEmote(payload);
-    };
-
-    socket.on('connect', onConnect);
-    socket.on('disconnect', onDisconnect);
-    socket.on('lobby:stats', onLobbyStats);
-    socket.on('queue:status', onQueueStatus);
-    socket.on('room:matched', onRoomEntered);
-    socket.on('room:created', onRoomEntered);
-    socket.on('room:joined', onRoomEntered);
-    socket.on('room:state', onRoomState);
-    socket.on('room:error', onRoomError);
-    socket.on('aim:updated', onAimUpdated);
-    socket.on('cueball:updated', onCueBallUpdated);
-    socket.on('shot:fired', onShotFired);
-    socket.on('turn:resolved', onTurnResolved);
-    socket.on('chat:emoted', onChatEmoted);
-
-    if (socket.connected) setSocketConnected(true);
-
-    return () => {
-      socket.off('connect', onConnect);
-      socket.off('disconnect', onDisconnect);
-      socket.off('lobby:stats', onLobbyStats);
-      socket.off('queue:status', onQueueStatus);
-      socket.off('room:matched', onRoomEntered);
-      socket.off('room:created', onRoomEntered);
-      socket.off('room:joined', onRoomEntered);
-      socket.off('room:state', onRoomState);
-      socket.off('room:error', onRoomError);
-      socket.off('aim:updated', onAimUpdated);
-      socket.off('cueball:updated', onCueBallUpdated);
-      socket.off('shot:fired', onShotFired);
-      socket.off('turn:resolved', onTurnResolved);
-      socket.off('chat:emoted', onChatEmoted);
-    };
+    multiplayerClient.init();
   }, []);
 
   const handleToggleMute = useCallback(() => {
@@ -276,25 +214,15 @@ export default function App() {
     setGameState((prev) => (prev ? { ...prev, theme: nextTheme } : prev));
   }, []);
 
-  const handleQuickMatch = useCallback(() => {
-    setRoomError(null);
-    getSocket().emit('queue:join', { name: playerName, theme });
-  }, [playerName, theme]);
-
-  const handleCancelQueue = useCallback(() => {
-    getSocket().emit('queue:leave');
-    setSearchingQueue(false);
-  }, []);
-
   const handleCreateRoom = useCallback(() => {
     setRoomError(null);
-    getSocket().emit('room:create', { name: playerName, theme });
+    multiplayerClient.createRoom(playerName, theme);
   }, [playerName, theme]);
 
   const handleJoinRoom = useCallback(
     (roomCode: string) => {
       setRoomError(null);
-      getSocket().emit('room:join', { roomId: roomCode, name: playerName });
+      multiplayerClient.joinRoom(roomCode, playerName);
     },
     [playerName]
   );
@@ -302,10 +230,6 @@ export default function App() {
   const handleStartBotGame = useCallback(
     (difficulty: BotDifficulty, preferredTheme?: TableTheme) => {
       setRoomError(null);
-      if (searchingQueue) {
-        getSocket().emit('queue:leave');
-        setSearchingQueue(false);
-      }
       const activeTheme = preferredTheme ?? theme;
       if (preferredTheme) {
         setTheme(preferredTheme);
@@ -315,23 +239,19 @@ export default function App() {
       setGameState(createLocalMatchState('bot', playerName, activeTheme, difficulty));
       soundEngine.playTurnChime();
     },
-    [playerName, searchingQueue, theme]
+    [playerName, theme]
   );
 
   const handleStartLocalGame = useCallback(() => {
     setRoomError(null);
-    if (searchingQueue) {
-      getSocket().emit('queue:leave');
-      setSearchingQueue(false);
-    }
     setMySeat(null);
     setGameState(createLocalMatchState('local', playerName, theme));
     soundEngine.playTurnChime();
-  }, [playerName, searchingQueue, theme]);
+  }, [playerName, theme]);
 
   const handleLeaveGame = useCallback(() => {
     if (gameState?.mode === 'online') {
-      getSocket().emit('room:leave');
+      multiplayerClient.leaveRoom();
     }
     setGameState(null);
     setMySeat(null);
@@ -348,11 +268,10 @@ export default function App() {
     soundEngine.playTurnChime();
   }, [botDifficulty, gameState, playerName]);
 
-  // Online socket gameplay emitters
   const handleEmitAim = useCallback(
     (aim: AimState) => {
       if (!gameState?.roomId) return;
-      getSocket().emit('aim:update', { roomId: gameState.roomId, aim });
+      multiplayerClient.sendAim(gameState.roomId, aim);
     },
     [gameState?.roomId]
   );
@@ -360,7 +279,7 @@ export default function App() {
   const handleEmitCueBallMove = useCallback(
     (x: number, y: number, confirm = false) => {
       if (!gameState?.roomId) return;
-      getSocket().emit('cueball:move', { roomId: gameState.roomId, x, y, confirm });
+      multiplayerClient.sendCueBallMove(gameState.roomId, x, y, confirm);
     },
     [gameState?.roomId]
   );
@@ -368,7 +287,7 @@ export default function App() {
   const handleEmitCallPocket = useCallback(
     (pocketId: number) => {
       if (!gameState?.roomId) return;
-      getSocket().emit('pocket:call', { roomId: gameState.roomId, pocketId });
+      multiplayerClient.sendCallPocket(gameState.roomId, pocketId);
     },
     [gameState?.roomId]
   );
@@ -376,7 +295,7 @@ export default function App() {
   const handleEmitFireShot = useCallback(
     (shot: ShotParams) => {
       if (!gameState?.roomId) return;
-      getSocket().emit('shot:fire', { roomId: gameState.roomId, shot });
+      multiplayerClient.sendFireShot(gameState.roomId, shot);
     },
     [gameState?.roomId]
   );
@@ -384,14 +303,14 @@ export default function App() {
   const handleEmitEmote = useCallback(
     (message: string) => {
       if (!gameState?.roomId) return;
-      getSocket().emit('chat:emote', { roomId: gameState.roomId, message });
+      multiplayerClient.sendEmote(gameState.roomId, message);
     },
     [gameState?.roomId]
   );
 
   const handleEmitRematch = useCallback(() => {
     if (!gameState?.roomId) return;
-    getSocket().emit('rematch:vote', { roomId: gameState.roomId });
+    multiplayerClient.sendRematch(gameState.roomId);
   }, [gameState?.roomId]);
 
   if (!gameState) {
@@ -401,15 +320,13 @@ export default function App() {
         onPlayerNameChange={setPlayerName}
         theme={theme}
         onThemeChange={handleThemeChange}
-        onlineStats={onlineStats}
-        socketConnected={socketConnected}
-        searchingQueue={searchingQueue}
+        onlineReady={onlineReady}
+        onlineBusy={onlineBusy}
+        transportMode={transportMode}
         roomError={roomError}
         initialRoomCode={initialRoomCode}
         muted={muted}
         onToggleMute={handleToggleMute}
-        onQuickMatch={handleQuickMatch}
-        onCancelQueue={handleCancelQueue}
         onCreateRoom={handleCreateRoom}
         onJoinRoom={handleJoinRoom}
         onStartBotGame={handleStartBotGame}
@@ -424,6 +341,7 @@ export default function App() {
       mySeat={mySeat}
       remoteAim={remoteAim}
       incomingShot={incomingShot}
+      physicsTickListenerRef={physicsTickListenerRef}
       recentEmote={recentEmote}
       muted={muted}
       onToggleMute={handleToggleMute}

@@ -6,17 +6,18 @@ import { Server as SocketIOServer } from 'socket.io';
 import { createServer as createViteServer } from 'vite';
 
 import {
-  HEAD_STRING_X,
-  TABLE_HEIGHT,
+  TICK_INTERVAL_MS,
   TURN_DURATION_SEC,
 } from './src/shared/types.ts';
 import type {
   AimState,
   ChatEmotePayload,
   GameStateSnapshot,
+  PhysicsTickPayload,
   PlayerInfo,
   PlayerSeat,
   ShotParams,
+  SoundEvent,
   TableTheme,
 } from './src/shared/types.ts';
 import {
@@ -48,26 +49,20 @@ const ALLOWED_EMOTES = new Set([
 ]);
 
 const AVATAR_COLORS = ['#F59E0B', '#38BDF8', '#10B981', '#F43F5E', '#A78BFA', '#FB923C'];
+const SUBSTEPS_PER_60HZ_TICK = 4; // 4 * (1/240s) = exact 1/60s per tick
 
 interface ServerRoom {
   roomId: string;
   state: GameStateSnapshot;
   sockets: [string | null, string | null];
   turnTimer: ReturnType<typeof setTimeout> | null;
-  shotTimer: ReturnType<typeof setTimeout> | null;
+  physicsInterval: ReturnType<typeof setInterval> | null;
+  tickSeq: number;
   createdAt: number;
-}
-
-interface QueueEntry {
-  socketId: string;
-  name: string;
-  theme: TableTheme;
-  joinedAt: number;
 }
 
 const rooms = new Map<string, ServerRoom>();
 const socketToRoom = new Map<string, { roomId: string; seat: PlayerSeat }>();
-const matchmakingQueue: QueueEntry[] = [];
 
 function sanitizeName(raw: unknown, fallback: string): string {
   if (typeof raw !== 'string') return fallback;
@@ -110,7 +105,7 @@ function createInitialRoomState(
     roomId,
     mode: 'online',
     theme,
-    phase: p1.connected ? 'aiming' : 'aiming',
+    phase: 'aiming',
     balls: createInitialBalls(seed),
     players: [p0, p1],
     currentTurn: breakerSeat,
@@ -121,7 +116,7 @@ function createInitialRoomState(
     winReason: null,
     lastBanner: p1.connected
       ? `${breakerSeat === 0 ? p0.name : p1.name} to break`
-      : `Waiting for opponent · Code: ${roomId}`,
+      : `Share room code ${roomId} to start`,
     turnDeadlineMs: p1.connected ? Date.now() + TURN_DURATION_SEC * 1000 : null,
     turnDurationSec: TURN_DURATION_SEC,
     shotCount: 0,
@@ -134,9 +129,9 @@ function clearRoomTimers(room: ServerRoom): void {
     clearTimeout(room.turnTimer);
     room.turnTimer = null;
   }
-  if (room.shotTimer) {
-    clearTimeout(room.shotTimer);
-    room.shotTimer = null;
+  if (room.physicsInterval) {
+    clearInterval(room.physicsInterval);
+    room.physicsInterval = null;
   }
 }
 
@@ -153,19 +148,10 @@ async function startServer() {
   app.get('/api/health', (_req, res) => {
     res.json({
       status: 'ok',
-      onlinePlayers: io.engine.clientsCount,
+      tickRateHz: 60,
       activeRooms: rooms.size,
-      queueLength: matchmakingQueue.length,
     });
   });
-
-  function broadcastLobbyStats(): void {
-    io.emit('lobby:stats', {
-      onlineCount: io.engine.clientsCount,
-      queueCount: matchmakingQueue.length,
-      activeRooms: rooms.size,
-    });
-  }
 
   function scheduleTurnTimer(room: ServerRoom): void {
     if (room.turnTimer) {
@@ -201,13 +187,6 @@ async function startServer() {
     }, st.turnDurationSec * 1000);
   }
 
-  function removeFromQueue(socketId: string): void {
-    const idx = matchmakingQueue.findIndex((q) => q.socketId === socketId);
-    if (idx >= 0) {
-      matchmakingQueue.splice(idx, 1);
-    }
-  }
-
   function leaveCurrentRoom(socketId: string): void {
     const membership = socketToRoom.get(socketId);
     if (!membership) return;
@@ -226,11 +205,9 @@ async function startServer() {
     if (!otherSocketId) {
       clearRoomTimers(room);
       rooms.delete(room.roomId);
-      broadcastLobbyStats();
       return;
     }
 
-    // If match was active (both had joined), award victory to remaining player
     if (room.state.phase !== 'game_over' && room.state.players[otherSeat].connected) {
       const bothHadJoined = room.state.players[1].id !== '';
       if (bothHadJoined) {
@@ -244,92 +221,11 @@ async function startServer() {
     }
 
     io.to(room.roomId).emit('room:state', room.state);
-    broadcastLobbyStats();
   }
 
   io.on('connection', (socket) => {
-    broadcastLobbyStats();
-
-    socket.on('queue:join', (payload: { name?: string; theme?: TableTheme }) => {
-      leaveCurrentRoom(socket.id);
-      removeFromQueue(socket.id);
-
-      const name = sanitizeName(payload?.name, 'Player');
-      const theme = sanitizeTheme(payload?.theme);
-
-      // Pair immediately if someone else is waiting
-      while (matchmakingQueue.length > 0) {
-        const waiting = matchmakingQueue.shift()!;
-        const peerSocket = io.sockets.sockets.get(waiting.socketId);
-        if (!peerSocket || !peerSocket.connected || waiting.socketId === socket.id) {
-          continue;
-        }
-
-        const roomId = generateRoomCode();
-        const p0: PlayerInfo = {
-          seat: 0,
-          id: waiting.socketId,
-          name: waiting.name,
-          avatarColor: pickAvatarColor(waiting.name + waiting.socketId),
-          group: null,
-          isBot: false,
-          connected: true,
-        };
-        const p1: PlayerInfo = {
-          seat: 1,
-          id: socket.id,
-          name,
-          avatarColor: pickAvatarColor(name + socket.id),
-          group: null,
-          isBot: false,
-          connected: true,
-        };
-
-        const breaker: PlayerSeat = Math.random() < 0.5 ? 0 : 1;
-        const state = createInitialRoomState(roomId, p0, p1, waiting.theme, breaker);
-        const room: ServerRoom = {
-          roomId,
-          state,
-          sockets: [waiting.socketId, socket.id],
-          turnTimer: null,
-          shotTimer: null,
-          createdAt: Date.now(),
-        };
-
-        rooms.set(roomId, room);
-        socketToRoom.set(waiting.socketId, { roomId, seat: 0 });
-        socketToRoom.set(socket.id, { roomId, seat: 1 });
-
-        peerSocket.join(roomId);
-        socket.join(roomId);
-
-        scheduleTurnTimer(room);
-
-        peerSocket.emit('room:matched', { roomId, seat: 0 as PlayerSeat, state: room.state });
-        socket.emit('room:matched', { roomId, seat: 1 as PlayerSeat, state: room.state });
-        broadcastLobbyStats();
-        return;
-      }
-
-      matchmakingQueue.push({
-        socketId: socket.id,
-        name,
-        theme,
-        joinedAt: Date.now(),
-      });
-      socket.emit('queue:status', { status: 'searching', queueCount: matchmakingQueue.length });
-      broadcastLobbyStats();
-    });
-
-    socket.on('queue:leave', () => {
-      removeFromQueue(socket.id);
-      socket.emit('queue:status', { status: 'idle', queueCount: matchmakingQueue.length });
-      broadcastLobbyStats();
-    });
-
     socket.on('room:create', (payload: { name?: string; theme?: TableTheme }) => {
       leaveCurrentRoom(socket.id);
-      removeFromQueue(socket.id);
 
       const roomId = generateRoomCode();
       const name = sanitizeName(payload?.name, 'Player 1');
@@ -360,7 +256,8 @@ async function startServer() {
         state,
         sockets: [socket.id, null],
         turnTimer: null,
-        shotTimer: null,
+        physicsInterval: null,
+        tickSeq: 0,
         createdAt: Date.now(),
       };
 
@@ -369,14 +266,15 @@ async function startServer() {
       socket.join(roomId);
 
       socket.emit('room:created', { roomId, seat: 0 as PlayerSeat, state: room.state });
-      broadcastLobbyStats();
     });
 
     socket.on('room:join', (payload: { roomId?: string; name?: string }) => {
       const code = typeof payload?.roomId === 'string' ? payload.roomId.trim().toUpperCase() : '';
       const room = rooms.get(code);
       if (!room) {
-        socket.emit('room:error', { message: `Room "${code}" not found. Check the code and try again.` });
+        socket.emit('room:error', {
+          message: `Room "${code}" not found. Check the code and try again.`,
+        });
         return;
       }
 
@@ -386,7 +284,6 @@ async function startServer() {
       }
 
       leaveCurrentRoom(socket.id);
-      removeFromQueue(socket.id);
 
       const name = sanitizeName(payload?.name, 'Player 2');
       room.sockets[1] = socket.id;
@@ -408,7 +305,6 @@ async function startServer() {
 
       socket.emit('room:joined', { roomId: code, seat: 1 as PlayerSeat, state: room.state });
       io.to(code).emit('room:state', room.state);
-      broadcastLobbyStats();
     });
 
     socket.on('room:leave', () => {
@@ -419,6 +315,7 @@ async function startServer() {
       leaveCurrentRoom(socket.id);
     });
 
+    // 60Hz live aiming & cue pullback relay
     socket.on('aim:update', (payload: { roomId?: string; aim?: AimState }) => {
       const membership = socketToRoom.get(socket.id);
       if (!membership || membership.roomId !== payload?.roomId) return;
@@ -460,40 +357,44 @@ async function startServer() {
       io.to(room.roomId).emit('room:state', room.state);
     });
 
-    socket.on('cueball:move', (payload: { roomId?: string; x?: number; y?: number; confirm?: boolean }) => {
-      const membership = socketToRoom.get(socket.id);
-      if (!membership || membership.roomId !== payload?.roomId) return;
-      const room = rooms.get(membership.roomId);
-      if (!room || room.state.currentTurn !== membership.seat) return;
-      if (room.state.phase !== 'ball_in_hand' && !room.state.isBreak) return;
+    socket.on(
+      'cueball:move',
+      (payload: { roomId?: string; x?: number; y?: number; confirm?: boolean }) => {
+        const membership = socketToRoom.get(socket.id);
+        if (!membership || membership.roomId !== payload?.roomId) return;
+        const room = rooms.get(membership.roomId);
+        if (!room || room.state.currentTurn !== membership.seat) return;
+        if (room.state.phase !== 'ball_in_hand' && !room.state.isBreak) return;
 
-      const rawX = Number(payload.x);
-      const rawY = Number(payload.y);
-      if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) return;
+        const rawX = Number(payload.x);
+        const rawY = Number(payload.y);
+        if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) return;
 
-      const kitchenOnly = room.state.isBreak ? true : room.state.kitchenOnly;
-      const pos = isValidCueBallPosition(room.state.balls, rawX, rawY, kitchenOnly)
-        ? { x: rawX, y: rawY }
-        : findValidCueBallPosition(room.state.balls, rawX, rawY, kitchenOnly);
+        const kitchenOnly = room.state.isBreak ? true : room.state.kitchenOnly;
+        const pos = isValidCueBallPosition(room.state.balls, rawX, rawY, kitchenOnly)
+          ? { x: rawX, y: rawY }
+          : findValidCueBallPosition(room.state.balls, rawX, rawY, kitchenOnly);
 
-      const cue = room.state.balls.find((b) => b.id === 0);
-      if (cue) {
-        cue.x = pos.x;
-        cue.y = pos.y;
-        cue.pocketed = false;
-        cue.pocketId = null;
-        cue.vx = 0;
-        cue.vy = 0;
+        const cue = room.state.balls.find((b) => b.id === 0);
+        if (cue) {
+          cue.x = pos.x;
+          cue.y = pos.y;
+          cue.pocketed = false;
+          cue.pocketId = null;
+          cue.vx = 0;
+          cue.vy = 0;
+        }
+
+        if (payload.confirm && room.state.phase === 'ball_in_hand') {
+          room.state.phase = 'aiming';
+          io.to(room.roomId).emit('room:state', room.state);
+        } else {
+          socket.to(room.roomId).emit('cueball:updated', { x: pos.x, y: pos.y });
+        }
       }
+    );
 
-      if (payload.confirm && room.state.phase === 'ball_in_hand') {
-        room.state.phase = 'aiming';
-        io.to(room.roomId).emit('room:state', room.state);
-      } else {
-        socket.to(room.roomId).emit('cueball:updated', { x: pos.x, y: pos.y });
-      }
-    });
-
+    // Authoritative 60Hz Socket.IO shot simulation loop
     socket.on('shot:fire', (payload: { roomId?: string; shot?: ShotParams }) => {
       const membership = socketToRoom.get(socket.id);
       if (!membership || membership.roomId !== payload?.roomId) return;
@@ -501,7 +402,10 @@ async function startServer() {
       if (!room) return;
       if (room.state.currentTurn !== membership.seat) return;
       if (!room.state.players[0].connected || !room.state.players[1].connected) return;
-      if (room.state.phase !== 'aiming' && !(room.state.phase === 'ball_in_hand' && room.state.isBreak)) {
+      if (
+        room.state.phase !== 'aiming' &&
+        !(room.state.phase === 'ball_in_hand' && room.state.isBreak)
+      ) {
         return;
       }
 
@@ -516,80 +420,98 @@ async function startServer() {
           y: clamp(Number(rawShot.spin?.y) || 0, -1, 1),
         },
         calledPocket:
-          typeof rawShot.calledPocket === 'number' && rawShot.calledPocket >= 0 && rawShot.calledPocket <= 5
+          typeof rawShot.calledPocket === 'number' &&
+          rawShot.calledPocket >= 0 &&
+          rawShot.calledPocket <= 5
             ? rawShot.calledPocket
             : room.state.calledPocket,
       };
 
-      // Stop turn clock during physics simulation
       clearRoomTimers(room);
       room.state.phase = 'shooting';
       room.state.turnDeadlineMs = null;
 
       const ballsBefore = cloneBalls(room.state.balls);
-      const ballsSim = cloneBalls(room.state.balls);
-      const ctx = applyShotImpulse(ballsSim, shot);
+      const liveBalls = cloneBalls(room.state.balls);
+      const physCtx = applyShotImpulse(liveBalls, shot);
 
-      // Run exact deterministic server simulation to determine duration and outcome
-      const maxSteps = Math.ceil(16 / FIXED_DT);
-      let stepsRun = 0;
-      for (let s = 0; s < maxSteps; s++) {
-        stepsRun++;
-        const moving = stepPhysics(ballsSim, ctx, FIXED_DT);
-        if (!moving) break;
-      }
-      for (const b of ballsSim) {
-        b.vx = 0;
-        b.vy = 0;
-      }
-
-      const resolution = evaluateShot({
-        ballsBefore,
-        ballsAfter: ballsSim,
-        telemetry: ctx.telemetry,
-        currentTurn: room.state.currentTurn,
-        playerGroups: [room.state.players[0].group, room.state.players[1].group],
-        isBreak: room.state.isBreak,
-        calledPocket: shot.calledPocket,
-      });
-
-      // Broadcast shot immediately so both clients animate 60fps in lockstep
       io.to(room.roomId).emit('shot:fired', {
         seat: membership.seat,
         shot,
         ballsBefore,
       });
 
-      const simDurationMs = clamp(Math.round(stepsRun * FIXED_DT * 1000) + 220, 450, 14000);
+      const maxTicks = 60 * 16; // max 16 seconds at 60Hz
+      let ticksElapsed = 0;
 
-      room.shotTimer = setTimeout(() => {
-        if (!rooms.has(room.roomId)) return;
-
-        room.state.balls = ballsSim;
-        room.state.players[0].group = resolution.playerGroups[0];
-        room.state.players[1].group = resolution.playerGroups[1];
-        room.state.isBreak = resolution.isBreak;
-        room.state.kitchenOnly = resolution.kitchenOnly;
-        room.state.calledPocket = null;
-        room.state.shotCount += 1;
-        room.state.lastBanner = resolution.bannerMessage;
-
-        if (resolution.winnerSeat !== null) {
-          room.state.phase = 'game_over';
-          room.state.winnerSeat = resolution.winnerSeat;
-          room.state.winReason = resolution.winReason;
-          room.state.turnDeadlineMs = null;
-        } else {
-          room.state.currentTurn = resolution.nextTurn;
-          room.state.phase = resolution.ballInHand ? 'ball_in_hand' : 'aiming';
-          scheduleTurnTimer(room);
+      room.physicsInterval = setInterval(() => {
+        if (!rooms.has(room.roomId)) {
+          clearRoomTimers(room);
+          return;
         }
 
-        io.to(room.roomId).emit('turn:resolved', {
-          state: room.state,
-          resolution,
-        });
-      }, simDurationMs);
+        const tickSounds: SoundEvent[] = [];
+        let stillMoving = true;
+
+        for (let sub = 0; sub < SUBSTEPS_PER_60HZ_TICK; sub++) {
+          stillMoving = stepPhysics(liveBalls, physCtx, FIXED_DT, tickSounds);
+          if (!stillMoving) break;
+        }
+
+        ticksElapsed++;
+        room.tickSeq++;
+
+        const tickPayload: PhysicsTickPayload = {
+          balls: liveBalls,
+          sounds: tickSounds,
+          seq: room.tickSeq,
+        };
+        io.to(room.roomId).emit('physics:tick', tickPayload);
+
+        if (!stillMoving || ticksElapsed >= maxTicks) {
+          clearRoomTimers(room);
+
+          for (const b of liveBalls) {
+            b.vx = 0;
+            b.vy = 0;
+          }
+
+          const resolution = evaluateShot({
+            ballsBefore,
+            ballsAfter: liveBalls,
+            telemetry: physCtx.telemetry,
+            currentTurn: room.state.currentTurn,
+            playerGroups: [room.state.players[0].group, room.state.players[1].group],
+            isBreak: room.state.isBreak,
+            calledPocket: shot.calledPocket,
+          });
+
+          room.state.balls = liveBalls;
+          room.state.players[0].group = resolution.playerGroups[0];
+          room.state.players[1].group = resolution.playerGroups[1];
+          room.state.isBreak = resolution.isBreak;
+          room.state.kitchenOnly = resolution.kitchenOnly;
+          room.state.calledPocket = null;
+          room.state.shotCount += 1;
+          room.state.lastBanner = resolution.bannerMessage;
+
+          if (resolution.winnerSeat !== null) {
+            room.state.phase = 'game_over';
+            room.state.winnerSeat = resolution.winnerSeat;
+            room.state.winReason = resolution.winReason;
+            room.state.turnDeadlineMs = null;
+          } else {
+            room.state.currentTurn = resolution.nextTurn;
+            room.state.phase = resolution.ballInHand ? 'ball_in_hand' : 'aiming';
+            scheduleTurnTimer(room);
+          }
+
+          io.to(room.roomId).emit('turn:resolved', {
+            state: room.state,
+            resolution,
+          });
+        }
+      }, TICK_INTERVAL_MS);
     });
 
     socket.on('chat:emote', (payload: { roomId?: string; message?: string }) => {
@@ -631,9 +553,7 @@ async function startServer() {
     });
 
     socket.on('disconnect', () => {
-      removeFromQueue(socket.id);
       leaveCurrentRoom(socket.id);
-      broadcastLobbyStats();
     });
   });
 
@@ -652,7 +572,7 @@ async function startServer() {
   }
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`8 Ball Pool Arena server running on http://0.0.0.0:${PORT}`);
+    console.log(`8 Ball Pool Arena 60Hz Socket.IO server running on http://0.0.0.0:${PORT}`);
   });
 }
 

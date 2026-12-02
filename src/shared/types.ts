@@ -115,6 +115,15 @@ export interface ChatEmotePayload {
   timestamp: number;
 }
 
+export interface PhysicsTickPayload {
+  balls: BallState[];
+  sounds: SoundEvent[];
+  seq: number;
+}
+
+export const TICK_RATE_HZ = 60;
+export const TICK_INTERVAL_MS = 1000 / TICK_RATE_HZ;
+
 export interface AimPreview {
   startX: number;
   startY: number;

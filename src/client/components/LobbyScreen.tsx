@@ -1,15 +1,16 @@
 import React, { useState } from 'react';
 import {
   ArrowRight,
+  KeyRound,
   Loader2,
   Play,
   Plus,
-  Swords,
   Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import type { BotDifficulty, TableTheme } from '../../shared/types.ts';
+import type { TransportMode } from '../multiplayer.ts';
 import { BallIcon } from './BallIcon.tsx';
 
 interface LobbyScreenProps {
@@ -17,15 +18,13 @@ interface LobbyScreenProps {
   onPlayerNameChange: (name: string) => void;
   theme: TableTheme;
   onThemeChange: (theme: TableTheme) => void;
-  onlineStats: { onlineCount: number; queueCount: number; activeRooms: number };
-  socketConnected: boolean;
-  searchingQueue: boolean;
+  onlineReady: boolean;
+  onlineBusy: boolean;
+  transportMode: TransportMode;
   roomError: string | null;
   initialRoomCode: string;
   muted: boolean;
   onToggleMute: () => void;
-  onQuickMatch: () => void;
-  onCancelQueue: () => void;
   onCreateRoom: () => void;
   onJoinRoom: (roomCode: string) => void;
   onStartBotGame: (difficulty: BotDifficulty, preferredTheme?: TableTheme) => void;
@@ -93,15 +92,13 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onPlayerNameChange,
   theme,
   onThemeChange,
-  onlineStats,
-  socketConnected,
-  searchingQueue,
+  onlineReady,
+  onlineBusy,
+  transportMode,
   roomError,
   initialRoomCode,
   muted,
   onToggleMute,
-  onQuickMatch,
-  onCancelQueue,
   onCreateRoom,
   onJoinRoom,
   onStartBotGame,
@@ -112,9 +109,16 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
   const handleJoinSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!joinCode.trim()) return;
+    if (!joinCode.trim() || onlineBusy) return;
     onJoinRoom(joinCode.trim().toUpperCase());
   };
+
+  const statusText =
+    transportMode === 'detecting'
+      ? 'Connecting online...'
+      : onlineReady
+      ? '1v1 Room Codes Ready · 60Hz Live Sync'
+      : 'Reconnecting...';
 
   return (
     <div className="min-h-full flex flex-col lobby-hall-bg text-slate-100">
@@ -131,7 +135,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
           <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-400">
             <a href="#multiplayer" className="hover:text-amber-200 transition-colors whitespace-nowrap shrink-0">
-              Multiplayer
+              1v1 Rooms
             </a>
             <a href="#venues" className="hover:text-amber-200 transition-colors whitespace-nowrap shrink-0">
               Bot Venues
@@ -155,33 +159,27 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       </header>
 
       <main id="top" className="flex-1 w-full max-w-[1180px] mx-auto px-6 py-8 sm:py-10 flex flex-col gap-12">
-        {/* Cinematic Billiards Hall Hero Showcase */}
+        {/* Cinematic Billiards Hall Hero Showcase — 1v1 Room Code System Only */}
         <section
           id="multiplayer"
           className="relative rounded-2xl overflow-hidden border border-amber-200/15 bg-gradient-to-br from-[#0F243B] via-[#0B1420] to-[#070B11] shadow-[0_24px_64px_rgba(0,0,0,0.6)]"
         >
-          {/* Hero Background Photography with Fallback Gradient */}
           <img
             src={HERO_IMAGE}
             alt="Tournament blue 8-ball pool table under warm brass overhead lamp"
             referrerPolicy="no-referrer"
             className="absolute inset-0 w-full h-full object-cover object-center opacity-70"
           />
-          {/* Measured Contrast Scrim ensuring WCAG AA contrast for all foreground controls */}
-          <div className="absolute inset-0 bg-gradient-to-r from-[#060A10]/96 via-[#060A10]/84 to-[#060A10]/30" />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#060A10]/96 via-[#060A10]/85 to-[#060A10]/32" />
           <div className="absolute inset-0 bg-gradient-to-t from-[#060A10]/92 via-transparent to-[#060A10]/35" />
 
-          <div className="relative z-10 p-6 sm:p-10 lg:p-12 grid grid-cols-1 lg:grid-cols-[1.2fr_0.8fr] gap-8 lg:gap-10 items-end">
-            {/* Left Column: Headline, Server Metadata, Primary Online Actions */}
+          <div className="relative z-10 p-6 sm:p-10 lg:p-12 grid grid-cols-1 lg:grid-cols-[1.15fr_0.85fr] gap-8 lg:gap-10 items-end">
+            {/* Left Column: Headline & Create Room Action */}
             <div className="flex flex-col gap-5">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-amber-200/80 tabular-nums">
-                <span className={socketConnected ? 'text-emerald-400 font-medium' : 'text-amber-300'}>
-                  {socketConnected ? 'Multiplayer live' : 'Connecting to server...'}
+              <div className="flex flex-wrap items-center gap-2 text-xs text-amber-200/80">
+                <span className={onlineReady ? 'text-emerald-400 font-medium' : 'text-amber-300'}>
+                  {statusText}
                 </span>
-                <span aria-hidden="true">·</span>
-                <span>{onlineStats.onlineCount} online</span>
-                <span aria-hidden="true">·</span>
-                <span>{onlineStats.activeRooms} active tables</span>
                 <span aria-hidden="true">·</span>
                 <button
                   type="button"
@@ -194,58 +192,44 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               </div>
 
               <h1 className="text-3xl sm:text-5xl font-bold tracking-tight text-white leading-[1.08] max-w-xl">
-                Precision 8 Ball Pool, live 1v1 or against AI pros
+                Private 1v1 8 Ball Pool with live room codes
               </h1>
 
               <p className="text-sm sm:text-base text-slate-300 leading-relaxed max-w-lg">
-                Step up to a regulation 2:1 tournament table with follow, draw, and English spin. Match live opponents over WebSockets or challenge three distinct city tour bots.
+                Create a 6-letter room code and invite a friend for 60Hz real-time 1v1 play anywhere, or sharpen your cue against three AI tour bots.
               </p>
 
-              {/* Primary Online Matchmaking Controls */}
               <div className="flex flex-wrap items-center gap-3 pt-1">
-                {searchingQueue ? (
-                  <div className="flex items-center gap-3 px-4 py-2.5 rounded-xl bg-[#0C141F]/95 border border-amber-400/50">
-                    <Loader2 className="w-4 h-4 text-amber-400 animate-spin shrink-0" />
-                    <span className="text-sm font-medium text-amber-200 whitespace-nowrap">
-                      Finding opponent ({onlineStats.queueCount} in queue)...
-                    </span>
-                    <button
-                      type="button"
-                      onClick={onCancelQueue}
-                      className="px-3 py-1 text-xs font-semibold text-slate-200 bg-slate-800 hover:bg-slate-700 rounded-md transition-colors whitespace-nowrap"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={!socketConnected}
-                    onClick={onQuickMatch}
-                    className="px-6 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-slate-950 font-bold text-sm inline-flex items-center gap-2 shadow-[0_8px_24px_rgba(245,158,11,0.28)] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
-                  >
-                    <Swords className="w-4 h-4" />
-                    <span>Play Online 1v1</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  disabled={!onlineReady || onlineBusy}
+                  onClick={onCreateRoom}
+                  className="px-6 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-55 text-slate-950 font-bold text-sm inline-flex items-center gap-2 shadow-[0_8px_24px_rgba(245,158,11,0.28)] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                >
+                  {onlineBusy ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Plus className="w-4 h-4" />
+                  )}
+                  <span>{onlineBusy ? 'Connecting...' : 'Create 1v1 Room'}</span>
+                </button>
 
                 <button
                   type="button"
-                  disabled={!socketConnected}
-                  onClick={onCreateRoom}
-                  className="px-5 py-3 rounded-xl bg-[#101824]/90 hover:bg-[#192536] border border-amber-200/20 disabled:opacity-50 text-white font-semibold text-sm inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                  onClick={onStartLocalGame}
+                  className="px-5 py-3 rounded-xl bg-[#101824]/90 hover:bg-[#192536] border border-amber-200/20 text-white font-semibold text-sm inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
                 >
-                  <Plus className="w-4 h-4 text-amber-300" />
-                  <span>Host Private Table</span>
+                  <Users className="w-4 h-4 text-sky-400" />
+                  <span>Local 2P Pass &amp; Play</span>
                 </button>
               </div>
             </div>
 
-            {/* Right Column: Clean Frosted Profile & Private Code Entry */}
-            <div className="bg-[#090E15]/88 backdrop-blur-md border border-white/10 rounded-xl p-5 flex flex-col gap-4">
+            {/* Right Column: Profile & Join by Room Code Card */}
+            <div className="bg-[#090E15]/90 backdrop-blur-md border border-white/12 rounded-xl p-5 flex flex-col gap-4">
               <div className="flex flex-col gap-1.5">
                 <label htmlFor="player-name" className="text-xs font-medium text-slate-300">
-                  Player Display Name
+                  Your Display Name
                 </label>
                 <input
                   id="player-name"
@@ -259,8 +243,12 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               </div>
 
               <div className="border-t border-white/10 pt-4 flex flex-col gap-2">
-                <label htmlFor="join-room-code" className="text-xs font-medium text-slate-300">
-                  Join a Friend&apos;s Room
+                <label
+                  htmlFor="join-room-code"
+                  className="text-xs font-medium text-slate-300 flex items-center gap-1.5"
+                >
+                  <KeyRound className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Join with Room Code</span>
                 </label>
                 <form onSubmit={handleJoinSubmit} className="flex items-center gap-2">
                   <input
@@ -269,15 +257,16 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     maxLength={8}
                     value={joinCode}
                     onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                    placeholder="Room code (e.g. K7M4P2)"
-                    className="flex-1 min-w-0 px-3 py-2 text-sm font-mono uppercase tracking-wider bg-[#060A0F] border border-slate-700/80 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-amber-400 transition-colors"
+                    placeholder="Enter 6-letter code"
+                    className="flex-1 min-w-0 px-3.5 py-2.5 text-sm font-mono uppercase tracking-[0.16em] bg-[#060A0F] border border-slate-700/80 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-amber-400 transition-colors"
                   />
                   <button
                     type="submit"
-                    disabled={!socketConnected || joinCode.trim().length < 4}
-                    className="px-4 py-2 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-500 disabled:opacity-45 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                    disabled={!onlineReady || onlineBusy || joinCode.trim().length < 4}
+                    className="px-5 py-2.5 text-xs font-bold text-white bg-sky-600 hover:bg-sky-500 disabled:opacity-45 rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
                   >
-                    Join
+                    {onlineBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+                    <span>Join</span>
                   </button>
                 </form>
                 {roomError && (
@@ -292,24 +281,13 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
         {/* Single Player City Tour Bot Venues */}
         <section id="venues" className="flex flex-col gap-5">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-            <div>
-              <h2 className="text-2xl font-bold text-white tracking-tight">
-                Single Player City Tour
-              </h2>
-              <p className="text-sm text-slate-400 mt-1">
-                Pick a venue to challenge physics-verified AI bots, or play locally with a friend on one screen.
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={onStartLocalGame}
-              className="self-start sm:self-auto px-4 py-2.5 text-xs font-semibold text-slate-200 bg-[#121A26] hover:bg-[#1B2738] border border-white/10 rounded-lg inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
-            >
-              <Users className="w-4 h-4 text-sky-400" />
-              <span>Local 2P Pass &amp; Play</span>
-            </button>
+          <div>
+            <h2 className="text-2xl font-bold text-white tracking-tight">
+              Single Player City Tour
+            </h2>
+            <p className="text-sm text-slate-400 mt-1">
+              Pick a venue to challenge physics-verified AI bots offline anytime.
+            </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -325,7 +303,6 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                       : 'border-white/10 hover:border-amber-200/35'
                   }`}
                 >
-                  {/* 4:3 Venue Photography with Fallback Container */}
                   <div className={`relative aspect-[4/3] w-full overflow-hidden bg-gradient-to-br ${v.fallbackGradient}`}>
                     <img
                       src={v.image}
@@ -336,7 +313,6 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     <div className="absolute inset-0 bg-gradient-to-t from-[#0D141E] via-[#0D141E]/25 to-transparent" />
                   </div>
 
-                  {/* Clean Venue Content */}
                   <div className="p-5 flex-1 flex flex-col justify-between gap-4">
                     <div className="flex flex-col gap-1.5">
                       <div className="flex items-center gap-2 text-xs text-amber-300/90 font-medium">
