@@ -188,6 +188,7 @@ export default function App() {
         } else if (payload.resolution.nextTurn === mySeatRef.current) {
           soundEngine.playTurnChime();
         }
+        setRemoteAim(null);
         setGameState((prev) => ({
           ...payload.state,
           theme: prev ? prev.theme : payload.state.theme,

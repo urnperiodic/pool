@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Check,
   ChevronLeft,
@@ -157,12 +157,18 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
 
   const [uiPower, setUiPower] = useState(0);
   const [uiSpin, setUiSpin] = useState<SpinVector>({ x: 0, y: 0 });
+  const [opponentPower, setOpponentPower] = useState(0);
+  const [opponentSpin, setOpponentSpin] = useState<SpinVector>({ x: 0, y: 0 });
+  const [turnToast, setTurnToast] = useState<{ text: string; isMine: boolean; id: number } | null>(
+    null
+  );
   const [fineAimEnabled, setFineAimEnabled] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
   const spaceChargingRef = useRef(false);
   const spaceDirRef = useRef(1);
+  const lastToastKeyRef = useRef<string>('');
 
   const isWaitingForOpponent =
     gameState.mode === 'online' && !gameState.players[1].connected && gameState.phase !== 'game_over';
@@ -180,44 +186,114 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
   const canInteract = isMyTurn && gameState.phase !== 'shooting' && !animatingShotRef.current;
   const currentPlayerOnEight = isPlayerOnEightBall(gameState.balls, activePlayer.group);
 
+  const lastTurnSyncKeyRef = useRef<string>('');
+
   useEffect(() => {
     calledPocketRef.current = gameState.calledPocket;
     if (gameState.phase !== 'shooting') {
       animatingShotRef.current = false;
       physCtxRef.current = null;
       ballsRef.current = cloneBalls(gameState.balls);
-      powerRef.current = 0;
-      setUiPower(0);
       ghostCuePosRef.current = null;
 
-      spinRef.current = { x: 0, y: 0 };
-      setUiSpin({ x: 0, y: 0 });
+      const turnKey = `${gameState.roomId ?? gameState.mode}-${gameState.shotCount}-${gameState.currentTurn}`;
+      if (turnKey !== lastTurnSyncKeyRef.current) {
+        lastTurnSyncKeyRef.current = turnKey;
+        powerRef.current = 0;
+        setUiPower(0);
+        spinRef.current = { x: 0, y: 0 };
+        setUiSpin({ x: 0, y: 0 });
+        setOpponentPower(0);
+        setOpponentSpin({ x: 0, y: 0 });
+        remoteAimSmoothRef.current.power = 0;
+        remoteAimSmoothRef.current.spin = { x: 0, y: 0 };
 
-      const cue = gameState.balls.find((b) => b.id === 0);
-      if (cue && !cue.pocketed) {
-        if (gameState.isBreak) {
-          aimAngleRef.current = Math.atan2(TABLE_HEIGHT / 2 - cue.y, 740 - cue.x);
-        } else {
-          const group = gameState.players[gameState.currentTurn].group;
-          const onEight = isPlayerOnEightBall(gameState.balls, group);
-          const candidate = gameState.balls.find((b) => {
-            if (b.pocketed || b.id === 0) return false;
-            if (onEight) return b.id === 8;
-            if (group === 'solids') return b.id >= 1 && b.id <= 7;
-            if (group === 'stripes') return b.id >= 9 && b.id <= 15;
-            return b.id !== 8;
-          });
-          if (candidate) {
-            aimAngleRef.current = Math.atan2(candidate.y - cue.y, candidate.x - cue.x);
+        const cue = gameState.balls.find((b) => b.id === 0);
+        if (cue && !cue.pocketed) {
+          if (gameState.isBreak) {
+            aimAngleRef.current = Math.atan2(TABLE_HEIGHT / 2 - cue.y, 740 - cue.x);
+          } else {
+            const group = gameState.players[gameState.currentTurn].group;
+            const onEight = isPlayerOnEightBall(gameState.balls, group);
+            const candidate = gameState.balls.find((b) => {
+              if (b.pocketed || b.id === 0) return false;
+              if (onEight) return b.id === 8;
+              if (group === 'solids') return b.id >= 1 && b.id <= 7;
+              if (group === 'stripes') return b.id >= 9 && b.id <= 15;
+              return b.id !== 8;
+            });
+            if (candidate) {
+              aimAngleRef.current = Math.atan2(candidate.y - cue.y, candidate.x - cue.x);
+            }
           }
         }
       }
     }
   }, [gameState]);
 
+  // Brief non-blocking turn notification whenever a turn begins
+  useEffect(() => {
+    if (
+      isWaitingForOpponent ||
+      gameState.phase === 'game_over' ||
+      gameState.phase === 'shooting'
+    ) {
+      return;
+    }
+
+    const toastKey = `${gameState.roomId ?? gameState.mode}-${gameState.shotCount}-${gameState.currentTurn}-${gameState.phase}`;
+    if (toastKey === lastToastKeyRef.current) return;
+    lastToastKeyRef.current = toastKey;
+
+    const shooterName = gameState.players[gameState.currentTurn].name;
+    let text: string;
+    if (gameState.mode === 'local') {
+      text =
+        gameState.phase === 'ball_in_hand'
+          ? `${shooterName}'s Turn · Ball in Hand`
+          : gameState.isBreak
+          ? `${shooterName} to Break`
+          : `${shooterName}'s Turn`;
+    } else if (isMyTurn) {
+      text =
+        gameState.phase === 'ball_in_hand'
+          ? 'Your Turn · Ball in Hand'
+          : gameState.isBreak
+          ? 'Your Turn · Break'
+          : 'Your Turn';
+    } else {
+      text = `${shooterName}'s Turn`;
+    }
+
+    const id = Date.now();
+    setTurnToast({ text, isMine: isMyTurn, id });
+    const timer = window.setTimeout(() => {
+      setTurnToast((prev) => (prev && prev.id === id ? null : prev));
+    }, 1850);
+    return () => window.clearTimeout(timer);
+  }, [
+    gameState.currentTurn,
+    gameState.isBreak,
+    gameState.mode,
+    gameState.phase,
+    gameState.players,
+    gameState.roomId,
+    gameState.shotCount,
+    isMyTurn,
+    isWaitingForOpponent,
+  ]);
+
   useEffect(() => {
     if (remoteAim) {
       remoteAimTargetRef.current = remoteAim;
+      setOpponentPower(remoteAim.power);
+      setOpponentSpin(remoteAim.spin);
+    } else {
+      remoteAimTargetRef.current = null;
+      remoteAimSmoothRef.current.power = 0;
+      remoteAimSmoothRef.current.spin = { x: 0, y: 0 };
+      setOpponentPower(0);
+      setOpponentSpin({ x: 0, y: 0 });
     }
   }, [remoteAim]);
 
@@ -296,6 +372,8 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
       cueStrikeAnimRef.current = 0.01;
       powerRef.current = 0;
       setUiPower(0);
+      setOpponentPower(0);
+      setOpponentSpin(incomingShot.shot.spin);
       soundEngine.playCueStrike(incomingShot.shot.power);
     } else {
       beginLocalShotSimulation(incomingShot.shot, incomingShot.ballsBefore);
@@ -417,6 +495,8 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
       if (shot.calledPocket !== null) {
         calledPocketRef.current = shot.calledPocket;
       }
+      setOpponentSpin(shot.spin);
+      setOpponentPower(0);
     }, 360);
 
     return () => {
@@ -566,9 +646,11 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
           const t = clamp(elapsed / 520, 0, 1);
           const ease = 1 - Math.pow(1 - t, 2);
           powerRef.current = choreo.targetPower * ease;
+          setOpponentPower(powerRef.current);
           if (elapsed >= 660) {
             choreo.stage = 'done';
             botChoreoRef.current = null;
+            setOpponentPower(0);
             onLocalStateUpdate({
               ...st,
               phase: 'shooting',
@@ -957,6 +1039,11 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
   const hasVotedRematch =
     mySeat !== null && gameState.rematchVotes.includes(mySeat);
 
+  const isWatchingOpponent =
+    !isWaitingForOpponent && gameState.phase !== 'game_over' && !isMyTurn;
+  const displayedPower = isWatchingOpponent ? opponentPower : uiPower;
+  const displayedSpin = isWatchingOpponent ? opponentSpin : uiSpin;
+
   return (
     <div className="min-h-full flex flex-col billiard-hall-bg text-slate-100 select-none">
       {/* Top 8 Ball Pool Broadcast Scoreboard HUD */}
@@ -974,11 +1061,33 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
       {/* Main Billiards Table Arena */}
       <main className="flex-1 w-full max-w-[1260px] mx-auto px-3 sm:px-4 pb-5 flex flex-col items-center justify-center gap-3.5">
         <div className="w-full flex flex-col md:flex-row items-center justify-center gap-4 lg:gap-6">
-          {/* Left Machined Control Dock (Power Bar + Cue Ball Spin) */}
-          <div className="order-2 md:order-1 flex md:flex-col items-center gap-5 bg-[#0D141E]/95 backdrop-blur-md border border-amber-200/15 rounded-2xl px-4 py-4 shadow-[0_14px_36px_rgba(0,0,0,0.5)] shrink-0">
+          {/* Left Machined Control Dock (Power Bar + Cue Ball Spin — live for both player & opponent) */}
+          <div
+            className={`order-2 md:order-1 flex md:flex-col items-center gap-4 bg-[#0D141E]/95 backdrop-blur-md border rounded-2xl px-4 py-3.5 shadow-[0_14px_36px_rgba(0,0,0,0.5)] shrink-0 transition-colors ${
+              isMyTurn && gameState.phase !== 'game_over'
+                ? 'border-emerald-400/35'
+                : isWatchingOpponent
+                ? 'border-amber-400/25'
+                : 'border-amber-200/15'
+            }`}
+          >
+            <span
+              className={`text-[10px] font-bold uppercase tracking-wider truncate max-w-[82px] text-center ${
+                isWatchingOpponent
+                  ? 'text-amber-300'
+                  : isMyTurn && gameState.phase !== 'game_over'
+                  ? 'text-emerald-400'
+                  : 'text-slate-400'
+              }`}
+              title={isWatchingOpponent ? `Viewing ${activePlayer.name}` : 'Your Shot'}
+            >
+              {isWatchingOpponent ? activePlayer.name : 'Your Shot'}
+            </span>
+
             <PowerSlider
-              power={uiPower}
+              power={displayedPower}
               disabled={!canInteract || (gameState.phase === 'ball_in_hand' && !gameState.isBreak)}
+              spectating={isWatchingOpponent}
               onPowerChange={(p) => {
                 powerRef.current = p;
                 setUiPower(p);
@@ -995,9 +1104,10 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
             <div className="w-px h-14 md:w-12 md:h-px bg-amber-200/15" />
 
             <SpinControl
-              spin={uiSpin}
+              spin={displayedSpin}
               onChange={handleSpinChange}
               disabled={!canInteract}
+              spectating={isWatchingOpponent}
             />
           </div>
 
@@ -1017,6 +1127,30 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
                   : 'cursor-crosshair'
               }`}
             />
+
+            {/* Brief Non-Blocking Turn Notification Toast */}
+            <AnimatePresence>
+              {turnToast && !isWaitingForOpponent && gameState.phase !== 'game_over' && (
+                <motion.div
+                  key={turnToast.id}
+                  initial={{ opacity: 0, y: -10, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -8, scale: 0.96 }}
+                  transition={{ duration: 0.2 }}
+                  className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-10"
+                >
+                  <div
+                    className={`px-4 py-1.5 rounded-xl backdrop-blur-md border shadow-[0_10px_28px_rgba(0,0,0,0.55)] text-xs sm:text-sm font-bold tracking-wide whitespace-nowrap ${
+                      turnToast.isMine
+                        ? 'bg-emerald-950/90 border-emerald-400/55 text-emerald-200'
+                        : 'bg-[#0D141E]/90 border-amber-400/45 text-amber-200'
+                    }`}
+                  >
+                    {turnToast.text}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             {/* Private Room Waiting Overlay */}
             {isWaitingForOpponent && gameState.roomId && (
@@ -1143,7 +1277,22 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
 
         {/* Bottom Precision Aim & Context Action Bar */}
         <div className="w-full max-w-[1160px] flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-[#0D141E]/90 border border-amber-200/12 text-xs text-slate-300 shadow-[0_8px_24px_rgba(0,0,0,0.35)]">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
+            {gameState.phase !== 'game_over' && !isWaitingForOpponent && (
+              <span
+                className={`text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded whitespace-nowrap shrink-0 ${
+                  isMyTurn
+                    ? 'bg-emerald-400/15 text-emerald-300 border border-emerald-400/35'
+                    : 'bg-amber-400/15 text-amber-300 border border-amber-400/30'
+                }`}
+              >
+                {gameState.mode === 'local'
+                  ? `${activePlayer.name}'s Turn`
+                  : isMyTurn
+                  ? 'Your Turn'
+                  : `${activePlayer.name}'s Turn`}
+              </span>
+            )}
             {gameState.phase === 'ball_in_hand' && isMyTurn ? (
               <span className="text-amber-300 font-semibold">
                 Ball in Hand: Drag the cue ball anywhere on the felt and release to place.
@@ -1165,7 +1314,7 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
               </span>
             ) : (
               <span className="text-slate-400">
-                {activePlayer.name} is lining up their shot...
+                Watching {activePlayer.name}'s aim, power, and spin live...
               </span>
             )}
           </div>

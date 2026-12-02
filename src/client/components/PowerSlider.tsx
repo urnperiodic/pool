@@ -3,6 +3,7 @@ import React, { useRef, useState } from 'react';
 interface PowerSliderProps {
   power: number; // 0 to 1
   disabled: boolean;
+  spectating?: boolean;
   onPowerChange: (power: number) => void;
   onShoot: (power: number) => void;
   onCancel: () => void;
@@ -16,6 +17,7 @@ interface PowerSliderProps {
 export const PowerSlider: React.FC<PowerSliderProps> = ({
   power,
   disabled,
+  spectating = false,
   onPowerChange,
   onShoot,
   onCancel,
@@ -25,8 +27,10 @@ export const PowerSlider: React.FC<PowerSliderProps> = ({
   const powerRef = useRef<number>(0);
   const [dragging, setDragging] = useState(false);
 
+  const locked = disabled || spectating;
+
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (disabled) return;
+    if (locked) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     startYRef.current = e.clientY;
@@ -36,7 +40,7 @@ export const PowerSlider: React.FC<PowerSliderProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragging || disabled || !trackRef.current) return;
+    if (!dragging || locked || !trackRef.current) return;
     const rect = trackRef.current.getBoundingClientRect();
     const usableHeight = Math.max(120, rect.height - 36);
     const deltaY = e.clientY - startYRef.current;
@@ -78,12 +82,20 @@ export const PowerSlider: React.FC<PowerSliderProps> = ({
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
         role="slider"
-        aria-label="Pull down to set shot power and release to shoot"
+        aria-label={
+          spectating
+            ? 'Opponent live shot power'
+            : 'Pull down to set shot power and release to shoot'
+        }
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={pct}
         className={`relative w-12 h-64 sm:h-72 rounded-xl bg-[#060A10] border shadow-[inset_0_2px_10px_rgba(0,0,0,0.8)] overflow-hidden touch-none flex flex-col items-center transition-colors ${
-          disabled
+          spectating
+            ? power > 0.02
+              ? 'cursor-default border-amber-400/65 shadow-[0_0_16px_rgba(245,158,11,0.14),inset_0_2px_10px_rgba(0,0,0,0.8)]'
+              : 'cursor-default border-white/15'
+            : disabled
             ? 'opacity-45 border-white/10 cursor-not-allowed'
             : dragging
             ? 'cursor-grabbing border-amber-400/80 shadow-[0_0_20px_rgba(245,158,11,0.18),inset_0_2px_10px_rgba(0,0,0,0.8)]'
@@ -123,7 +135,7 @@ export const PowerSlider: React.FC<PowerSliderProps> = ({
           <div className="w-3.5 h-28 rounded-b-sm bg-gradient-to-r from-[#2c1912] via-[#5a3220] to-[#140b08]" />
         </div>
 
-        {!dragging && !disabled && power < 0.02 && (
+        {!dragging && !locked && power < 0.02 && (
           <div className="absolute bottom-2.5 inset-x-0 text-center pointer-events-none">
             <span className="text-[10px] font-semibold text-amber-100/55 tracking-wide">
               Pull

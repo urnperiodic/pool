@@ -107,8 +107,10 @@ function PlayerTray({
         align === 'right' ? 'flex-row-reverse text-right' : 'flex-row text-left'
       } ${
         isActive
-          ? 'bg-gradient-to-b from-amber-400/[0.08] to-transparent ring-1 ring-amber-400/35'
-          : 'opacity-80'
+          ? isMe
+            ? 'bg-gradient-to-b from-emerald-400/[0.13] to-transparent ring-1 ring-emerald-400/55'
+            : 'bg-gradient-to-b from-amber-400/[0.09] to-transparent ring-1 ring-amber-400/40'
+          : 'opacity-75'
       }`}
     >
       {/* Avatar with shot clock ring */}
@@ -162,7 +164,18 @@ function PlayerTray({
           >
             {player.name}
           </span>
-          {isMe && (
+          {isActive && (
+            <span
+              className={`text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded whitespace-nowrap shrink-0 ${
+                isMe
+                  ? 'bg-emerald-400/20 text-emerald-300 border border-emerald-400/35'
+                  : 'bg-amber-400/15 text-amber-300 border border-amber-400/30'
+              }`}
+            >
+              {isMe ? 'Your Turn' : 'Shooting'}
+            </span>
+          )}
+          {isMe && !isActive && (
             <span className="text-[11px] font-semibold text-amber-400 whitespace-nowrap shrink-0">
               You
             </span>
@@ -273,6 +286,38 @@ export const GameHud: React.FC<GameHudProps> = ({
     recentEmote && recentEmote.seat === 1 && now - recentEmote.timestamp < 3600
       ? recentEmote.message
       : null;
+
+  const isWaitingForOpponent =
+    state.mode === 'online' && !state.players[1].connected && state.phase !== 'game_over';
+  const activePlayer = state.players[state.currentTurn];
+  const isMyTurn =
+    !isWaitingForOpponent &&
+    state.phase !== 'game_over' &&
+    (state.mode === 'local'
+      ? true
+      : state.mode === 'bot'
+      ? state.currentTurn === 0
+      : mySeat === state.currentTurn);
+
+  const turnStatusText = (() => {
+    if (state.phase === 'game_over') return 'Match Complete';
+    if (isWaitingForOpponent) return 'Waiting for Opponent';
+    if (state.phase === 'shooting') {
+      if (state.mode === 'local') return `${activePlayer.name} Shooting`;
+      return isMyTurn ? 'Your Shot' : `${activePlayer.name}'s Shot`;
+    }
+    if (state.mode === 'local') {
+      return state.phase === 'ball_in_hand'
+        ? `${activePlayer.name}'s Turn · Ball in Hand`
+        : `${activePlayer.name}'s Turn`;
+    }
+    if (isMyTurn) {
+      if (state.phase === 'ball_in_hand') return 'Your Turn · Ball in Hand';
+      if (state.isBreak) return 'Your Turn · Break';
+      return 'Your Turn';
+    }
+    return `${activePlayer.name}'s Turn`;
+  })();
 
   return (
     <header className="w-full max-w-[1260px] mx-auto px-4 pt-3 pb-2">
@@ -394,10 +439,27 @@ export const GameHud: React.FC<GameHudProps> = ({
             </button>
           </div>
 
-          {/* Live Turn / Foul / Rule Banner */}
-          <p className="text-xs sm:text-sm font-semibold text-white text-center max-w-md truncate">
-            {state.lastBanner}
-          </p>
+          {/* Explicit Turn Status + Rule Banner */}
+          <div className="flex flex-col items-center gap-0.5 max-w-md">
+            <span
+              className={`text-xs sm:text-[13px] font-extrabold uppercase tracking-[0.14em] whitespace-nowrap ${
+                state.phase === 'game_over'
+                  ? 'text-amber-300'
+                  : isWaitingForOpponent
+                  ? 'text-slate-400'
+                  : state.mode === 'local'
+                  ? 'text-emerald-300'
+                  : isMyTurn
+                  ? 'text-emerald-400'
+                  : 'text-amber-300/90'
+              }`}
+            >
+              {turnStatusText}
+            </span>
+            <p className="text-[11px] sm:text-xs font-medium text-slate-300 text-center max-w-md truncate">
+              {state.lastBanner}
+            </p>
+          </div>
         </div>
 
         {/* Seat 1 (Right Player) */}

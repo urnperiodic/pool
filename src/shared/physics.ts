@@ -775,14 +775,14 @@ export function computeAimPreview(
     const targetDirX = tx / tLen;
     const targetDirY = ty / tLen;
 
-    // Trace object ball trajectory cleanly (balanced length, stops at rails/balls)
+    // Trace object ball trajectory cleanly (compact classic length, stops at rails/balls)
     const targetTrace = tracePredictedSegment(
       balls,
       hitBall.x,
       hitBall.y,
       targetDirX,
       targetDirY,
-      245,
+      115,
       [0, hitBall.id]
     );
 
@@ -810,7 +810,7 @@ export function computeAimPreview(
     if (postSpeed > 0.04) {
       cueDeflectX = postCueVx / postSpeed;
       cueDeflectY = postCueVy / postSpeed;
-      const cueGuideLen = clamp(postSpeed * 115, 22, 108);
+      const cueGuideLen = clamp(postSpeed * 60, 14, 54);
       const cueTrace = tracePredictedSegment(
         balls,
         endX,
@@ -889,7 +889,7 @@ export function computeAimPreview(
   const refX = rvx / rLen;
   const refY = rvy / rLen;
 
-  const wallTrace = tracePredictedSegment(balls, endX, endY, refX, refY, 130, [0]);
+  const wallTrace = tracePredictedSegment(balls, endX, endY, refX, refY, 68, [0]);
 
   return {
     startX: cue.x,

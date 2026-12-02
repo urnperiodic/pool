@@ -730,7 +730,7 @@ function drawAimGuideline(ctx: CanvasRenderingContext2D, preview: AimPreview) {
 
   // Main aim ray from cue ball to ghost ball
   ctx.strokeStyle = lineColor;
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 1.6;
   ctx.beginPath();
   ctx.moveTo(preview.startX, preview.startY);
   ctx.lineTo(preview.endX, preview.endY);
@@ -740,18 +740,18 @@ function drawAimGuideline(ctx: CanvasRenderingContext2D, preview: AimPreview) {
   ctx.beginPath();
   ctx.arc(preview.endX, preview.endY, BALL_RADIUS, 0, Math.PI * 2);
   ctx.strokeStyle = lineColor;
-  ctx.lineWidth = 1.8;
+  ctx.lineWidth = 1.4;
   ctx.fillStyle = preview.isLegalTarget
-    ? 'rgba(255, 255, 255, 0.14)'
-    : 'rgba(239, 68, 68, 0.18)';
+    ? 'rgba(255, 255, 255, 0.09)'
+    : 'rgba(239, 68, 68, 0.16)';
   ctx.fill();
   ctx.stroke();
 
   if (preview.hitBallId !== null && preview.hitBallX !== undefined && preview.hitBallY !== undefined) {
     if (!preview.isLegalTarget) {
-      const r = BALL_RADIUS * 0.52;
+      const r = BALL_RADIUS * 0.48;
       ctx.strokeStyle = '#EF4444';
-      ctx.lineWidth = 2.6;
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
       ctx.moveTo(preview.endX - r, preview.endY - r);
       ctx.lineTo(preview.endX + r, preview.endY + r);
@@ -759,28 +759,28 @@ function drawAimGuideline(ctx: CanvasRenderingContext2D, preview: AimPreview) {
       ctx.lineTo(preview.endX - r, preview.endY + r);
       ctx.stroke();
     } else if (preview.targetEndX !== undefined && preview.targetEndY !== undefined) {
-      // Clean fading object ball trajectory (no pocket lock cheat glow)
+      // Compact fading object ball trajectory
       const grad = ctx.createLinearGradient(
         preview.hitBallX,
         preview.hitBallY,
         preview.targetEndX,
         preview.targetEndY
       );
-      grad.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
-      grad.addColorStop(1, 'rgba(255, 255, 255, 0.08)');
+      grad.addColorStop(0, 'rgba(255, 255, 255, 0.88)');
+      grad.addColorStop(1, 'rgba(255, 255, 255, 0.06)');
 
       ctx.strokeStyle = grad;
-      ctx.lineWidth = 2.3;
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.moveTo(preview.hitBallX, preview.hitBallY);
       ctx.lineTo(preview.targetEndX, preview.targetEndY);
       ctx.stroke();
 
-      // Subtle spin-reactive Cue Ball post-impact trajectory (Follow / Draw / Deflection)
+      // Compact spin-reactive Cue Ball post-impact trajectory (Follow / Draw / Deflection)
       if (
         preview.cueDeflectEndX !== undefined &&
         preview.cueDeflectEndY !== undefined &&
-        Math.hypot(preview.cueDeflectEndX - preview.endX, preview.cueDeflectEndY - preview.endY) > 6
+        Math.hypot(preview.cueDeflectEndX - preview.endX, preview.cueDeflectEndY - preview.endY) > 5
       ) {
         const cueGrad = ctx.createLinearGradient(
           preview.endX,
@@ -791,15 +791,15 @@ function drawAimGuideline(ctx: CanvasRenderingContext2D, preview: AimPreview) {
 
         if (preview.hasSpinEffect) {
           cueGrad.addColorStop(0, 'rgba(251, 191, 36, 0.85)');
-          cueGrad.addColorStop(1, 'rgba(251, 191, 36, 0.12)');
+          cueGrad.addColorStop(1, 'rgba(251, 191, 36, 0.1)');
         } else {
-          cueGrad.addColorStop(0, 'rgba(255, 255, 255, 0.62)');
-          cueGrad.addColorStop(1, 'rgba(255, 255, 255, 0.08)');
+          cueGrad.addColorStop(0, 'rgba(255, 255, 255, 0.56)');
+          cueGrad.addColorStop(1, 'rgba(255, 255, 255, 0.06)');
         }
 
         ctx.strokeStyle = cueGrad;
-        ctx.lineWidth = preview.hasSpinEffect ? 1.9 : 1.5;
-        ctx.setLineDash([4, 4]);
+        ctx.lineWidth = preview.hasSpinEffect ? 1.6 : 1.3;
+        ctx.setLineDash([3, 3]);
         ctx.beginPath();
         ctx.moveTo(preview.endX, preview.endY);
         ctx.lineTo(preview.cueDeflectEndX, preview.cueDeflectEndY);
@@ -812,7 +812,7 @@ function drawAimGuideline(ctx: CanvasRenderingContext2D, preview: AimPreview) {
     preview.wallReflectEndX !== undefined &&
     preview.wallReflectEndY !== undefined
   ) {
-    // Subtle cushion rebound preview (bends live with Left/Right English spin)
+    // Compact cushion rebound preview (bends live with Left/Right English spin)
     const wallGrad = ctx.createLinearGradient(
       preview.endX,
       preview.endY,
@@ -823,13 +823,13 @@ function drawAimGuideline(ctx: CanvasRenderingContext2D, preview: AimPreview) {
       wallGrad.addColorStop(0, 'rgba(251, 191, 36, 0.78)');
       wallGrad.addColorStop(1, 'rgba(251, 191, 36, 0.08)');
     } else {
-      wallGrad.addColorStop(0, 'rgba(255, 255, 255, 0.56)');
-      wallGrad.addColorStop(1, 'rgba(255, 255, 255, 0.06)');
+      wallGrad.addColorStop(0, 'rgba(255, 255, 255, 0.52)');
+      wallGrad.addColorStop(1, 'rgba(255, 255, 255, 0.05)');
     }
 
     ctx.strokeStyle = wallGrad;
-    ctx.lineWidth = preview.hasSpinEffect ? 1.8 : 1.5;
-    ctx.setLineDash([5, 5]);
+    ctx.lineWidth = preview.hasSpinEffect ? 1.5 : 1.3;
+    ctx.setLineDash([4, 4]);
     ctx.beginPath();
     ctx.moveTo(preview.endX, preview.endY);
     ctx.lineTo(preview.wallReflectEndX, preview.wallReflectEndY);
