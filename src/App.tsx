@@ -5,6 +5,7 @@ import type {
   BallState,
   BotDifficulty,
   ChatEmotePayload,
+  CueSkinId,
   GameStateSnapshot,
   PhysicsTickPayload,
   PlayerSeat,
@@ -13,11 +14,20 @@ import type {
   TableTheme,
 } from './shared/types.ts';
 import { createInitialBalls } from './shared/physics.ts';
+import {
+  CUE_SKINS,
+  TABLE_SKINS,
+  loadPlayerProfile,
+  savePlayerProfile,
+  settleBetBalance,
+} from './client/economy.ts';
+import type { PlayerProfileState } from './client/economy.ts';
 import { multiplayerClient } from './client/multiplayer.ts';
 import type { TransportMode } from './client/multiplayer.ts';
 import { soundEngine } from './client/sound.ts';
 import { LobbyScreen } from './client/components/LobbyScreen.tsx';
 import { PoolArena } from './client/components/PoolArena.tsx';
+import type { PayoutNotice } from './client/components/PoolArena.tsx';
 
 const BOT_NAMES: Record<BotDifficulty, string> = {
   rookie: 'London Rookie Bot',
@@ -25,10 +35,18 @@ const BOT_NAMES: Record<BotDifficulty, string> = {
   master: 'Tokyo Master Bot',
 };
 
+const BOT_CUE_SKINS: Record<BotDifficulty, CueSkinId> = {
+  rookie: 'classic',
+  pro: 'carbon',
+  master: 'royal_gold',
+};
+
 function createLocalMatchState(
   mode: 'bot' | 'local',
   playerName: string,
   theme: TableTheme,
+  equippedCueSkin: CueSkinId,
+  betAmount: number,
   difficulty: BotDifficulty = 'pro'
 ): GameStateSnapshot {
   const cleanName = playerName.trim() || 'Player 1';
@@ -47,6 +65,7 @@ function createLocalMatchState(
         avatarColor: '#F59E0B',
         group: null,
         isBot: false,
+        cueSkin: equippedCueSkin,
         connected: true,
       },
       {
@@ -57,6 +76,7 @@ function createLocalMatchState(
         group: null,
         isBot: mode === 'bot',
         difficulty: mode === 'bot' ? difficulty : undefined,
+        cueSkin: mode === 'bot' ? BOT_CUE_SKINS[difficulty] : 'classic',
         connected: true,
       },
     ],
@@ -71,6 +91,7 @@ function createLocalMatchState(
     turnDurationSec: TURN_DURATION_SEC,
     shotCount: 0,
     rematchVotes: [],
+    betAmount: mode === 'bot' ? betAmount : 0,
   };
 }
 
@@ -84,6 +105,11 @@ export default function App() {
   });
   const [theme, setTheme] = useState<TableTheme>('blue');
   const [muted, setMuted] = useState(false);
+
+  // Persistent bankroll, cue skins & table skins profile
+  const [profile, setProfile] = useState<PlayerProfileState>(() => loadPlayerProfile());
+  const [betAmount, setBetAmount] = useState<number>(100);
+  const [lastPayout, setLastPayout] = useState<PayoutNotice | null>(null);
 
   // Unified online room-code status
   const [onlineReady, setOnlineReady] = useState(false);
@@ -121,6 +147,8 @@ export default function App() {
   const shotSeqRef = useRef(0);
   const mySeatRef = useRef<PlayerSeat | null>(null);
   mySeatRef.current = mySeat;
+  const matchEpochRef = useRef(0);
+  const settledEpochRef = useRef(-1);
 
   useEffect(() => {
     try {
@@ -129,6 +157,49 @@ export default function App() {
       // ignore storage quota errors
     }
   }, [playerName]);
+
+  useEffect(() => {
+    savePlayerProfile(profile);
+  }, [profile]);
+
+  // Settle match bet once when a bot or online match ends (supports debt down to -$1,000 -> reset to $0)
+  useEffect(() => {
+    if (!gameState) return;
+    if (gameState.phase !== 'game_over') {
+      // Fresh match or rematch started
+      if (settledEpochRef.current === matchEpochRef.current) {
+        matchEpochRef.current += 1;
+        setLastPayout(null);
+      }
+      return;
+    }
+
+    if (gameState.winnerSeat === null) return;
+    if (settledEpochRef.current === matchEpochRef.current) return;
+    settledEpochRef.current = matchEpochRef.current;
+
+    const stake = gameState.betAmount ?? 0;
+    if (stake <= 0 || gameState.mode === 'local') {
+      setLastPayout(null);
+      return;
+    }
+
+    const didIWin =
+      gameState.mode === 'bot' ? gameState.winnerSeat === 0 : mySeat === gameState.winnerSeat;
+
+    setProfile((prev) => {
+      const settled = settleBetBalance(prev.balance, stake, didIWin);
+      setLastPayout({
+        delta: settled.delta,
+        debtResetTriggered: settled.debtResetTriggered,
+        newBalance: settled.nextBalance,
+      });
+      return {
+        ...prev,
+        balance: settled.nextBalance,
+      };
+    });
+  }, [gameState, mySeat]);
 
   // Wire unified 60Hz Socket.IO / PeerJS transport
   useEffect(() => {
@@ -139,6 +210,8 @@ export default function App() {
         setOnlineBusy(busy);
       },
       onRoomEntered: (payload) => {
+        matchEpochRef.current += 1;
+        setLastPayout(null);
         setRoomError(null);
         setMySeat(payload.seat);
         setGameState(payload.state);
@@ -215,40 +288,98 @@ export default function App() {
     setGameState((prev) => (prev ? { ...prev, theme: nextTheme } : prev));
   }, []);
 
+  const handleBuyCueSkin = useCallback((skinId: CueSkinId) => {
+    const skin = CUE_SKINS.find((s) => s.id === skinId);
+    if (!skin) return;
+    setProfile((prev) => {
+      if (prev.ownedCueSkins.includes(skinId) || prev.balance < skin.price) return prev;
+      return {
+        ...prev,
+        balance: prev.balance - skin.price,
+        ownedCueSkins: [...prev.ownedCueSkins, skinId],
+        equippedCueSkin: skinId,
+      };
+    });
+    soundEngine.playTurnChime();
+  }, []);
+
+  const handleEquipCueSkin = useCallback((skinId: CueSkinId) => {
+    setProfile((prev) => {
+      if (!prev.ownedCueSkins.includes(skinId)) return prev;
+      return {
+        ...prev,
+        equippedCueSkin: skinId,
+      };
+    });
+  }, []);
+
+  const handleBuyTableTheme = useCallback((themeId: TableTheme) => {
+    const t = TABLE_SKINS.find((s) => s.id === themeId);
+    if (!t) return;
+    setProfile((prev) => {
+      if (prev.ownedTableThemes.includes(themeId) || prev.balance < t.price) return prev;
+      return {
+        ...prev,
+        balance: prev.balance - t.price,
+        ownedTableThemes: [...prev.ownedTableThemes, themeId],
+      };
+    });
+    setTheme(themeId);
+    soundEngine.playTurnChime();
+  }, []);
+
   const handleCreateRoom = useCallback(() => {
     setRoomError(null);
-    multiplayerClient.createRoom(playerName, theme);
-  }, [playerName, theme]);
+    multiplayerClient.createRoom(playerName, theme, profile.equippedCueSkin, betAmount);
+  }, [betAmount, playerName, profile.equippedCueSkin, theme]);
 
   const handleJoinRoom = useCallback(
     (roomCode: string) => {
       setRoomError(null);
-      multiplayerClient.joinRoom(roomCode, playerName);
+      multiplayerClient.joinRoom(roomCode, playerName, profile.equippedCueSkin);
     },
-    [playerName]
+    [playerName, profile.equippedCueSkin]
   );
 
   const handleStartBotGame = useCallback(
     (difficulty: BotDifficulty, preferredTheme?: TableTheme) => {
+      matchEpochRef.current += 1;
+      setLastPayout(null);
       setRoomError(null);
-      const activeTheme = preferredTheme ?? theme;
-      if (preferredTheme) {
+      const activeTheme =
+        preferredTheme && profile.ownedTableThemes.includes(preferredTheme)
+          ? preferredTheme
+          : theme;
+      if (preferredTheme && profile.ownedTableThemes.includes(preferredTheme)) {
         setTheme(preferredTheme);
       }
       setBotDifficulty(difficulty);
       setMySeat(0);
-      setGameState(createLocalMatchState('bot', playerName, activeTheme, difficulty));
+      setGameState(
+        createLocalMatchState(
+          'bot',
+          playerName,
+          activeTheme,
+          profile.equippedCueSkin,
+          betAmount,
+          difficulty
+        )
+      );
       soundEngine.playTurnChime();
     },
-    [playerName, theme]
+    [betAmount, playerName, profile.equippedCueSkin, profile.ownedTableThemes, theme]
   );
 
   const handleStartLocalGame = useCallback(() => {
+    matchEpochRef.current += 1;
+    setLastPayout(null);
     setRoomError(null);
     setMySeat(null);
-    setGameState(createLocalMatchState('local', playerName, theme));
+    setGameState(
+      createLocalMatchState('local', playerName, theme, profile.equippedCueSkin, 0)
+    );
     soundEngine.playTurnChime();
-  }, [playerName, theme]);
+  }, [playerName, profile.equippedCueSkin, theme]);
 
   const handleLeaveGame = useCallback(() => {
     if (gameState?.mode === 'online') {
@@ -259,15 +390,25 @@ export default function App() {
     setRemoteAim(null);
     setIncomingShot(null);
     setRecentEmote(null);
+    setLastPayout(null);
   }, [gameState?.mode]);
 
   const handleRestartLocal = useCallback(() => {
     if (!gameState || gameState.mode === 'online') return;
+    matchEpochRef.current += 1;
+    setLastPayout(null);
     setGameState(
-      createLocalMatchState(gameState.mode, playerName, gameState.theme, botDifficulty)
+      createLocalMatchState(
+        gameState.mode,
+        playerName,
+        gameState.theme,
+        profile.equippedCueSkin,
+        gameState.mode === 'bot' ? betAmount : 0,
+        botDifficulty
+      )
     );
     soundEngine.playTurnChime();
-  }, [botDifficulty, gameState, playerName]);
+  }, [betAmount, botDifficulty, gameState, playerName, profile.equippedCueSkin]);
 
   const handleEmitAim = useCallback(
     (aim: AimState) => {
@@ -321,6 +462,15 @@ export default function App() {
         onPlayerNameChange={setPlayerName}
         theme={theme}
         onThemeChange={handleThemeChange}
+        balance={profile.balance}
+        betAmount={betAmount}
+        onBetAmountChange={setBetAmount}
+        ownedCueSkins={profile.ownedCueSkins}
+        equippedCueSkin={profile.equippedCueSkin}
+        ownedTableThemes={profile.ownedTableThemes}
+        onBuyCueSkin={handleBuyCueSkin}
+        onEquipCueSkin={handleEquipCueSkin}
+        onBuyTableTheme={handleBuyTableTheme}
         onlineReady={onlineReady}
         onlineBusy={onlineBusy}
         transportMode={transportMode}
@@ -340,6 +490,10 @@ export default function App() {
     <PoolArena
       gameState={gameState}
       mySeat={mySeat}
+      balance={profile.balance}
+      ownedTableThemes={profile.ownedTableThemes}
+      equippedCueSkin={profile.equippedCueSkin}
+      lastPayout={lastPayout}
       remoteAim={remoteAim}
       incomingShot={incomingShot}
       physicsTickListenerRef={physicsTickListenerRef}

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Check,
+  Coins,
   Copy,
   LogOut,
   MessageSquare,
@@ -17,11 +18,14 @@ import type {
   PlayerSeat,
   TableTheme,
 } from '../../shared/types.ts';
+import { TABLE_SKINS, formatMoney } from '../economy.ts';
 import { BallIcon } from './BallIcon.tsx';
 
 interface GameHudProps {
   state: GameStateSnapshot;
   mySeat: PlayerSeat | null;
+  balance: number;
+  ownedTableThemes: TableTheme[];
   muted: boolean;
   onToggleMute: () => void;
   onThemeChange: (theme: TableTheme) => void;
@@ -38,12 +42,6 @@ const QUICK_EMOTES = [
   'Unlucky!',
   'Well played!',
   'Rematch?',
-];
-
-const THEME_OPTIONS: Array<{ id: TableTheme; label: string; color: string }> = [
-  { id: 'blue', label: 'Tournament Blue', color: '#1565A8' },
-  { id: 'green', label: 'Championship Green', color: '#126940' },
-  { id: 'burgundy', label: 'Royal Burgundy', color: '#782030' },
 ];
 
 function PlayerTray({
@@ -246,6 +244,8 @@ function PlayerTray({
 export const GameHud: React.FC<GameHudProps> = ({
   state,
   mySeat,
+  balance,
+  ownedTableThemes,
   muted,
   onToggleMute,
   onThemeChange,
@@ -337,7 +337,7 @@ export const GameHud: React.FC<GameHudProps> = ({
 
         {/* Center Match Telemetry & Utility Controls */}
         <div className="flex flex-col items-center justify-center gap-1.5 px-3 lg:px-5 lg:border-x lg:border-white/[0.08]">
-          <div className="flex items-center gap-2.5 text-xs text-slate-400">
+          <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-slate-400">
             {state.mode === 'online' && state.roomId ? (
               <button
                 type="button"
@@ -362,21 +362,38 @@ export const GameHud: React.FC<GameHudProps> = ({
               ·
             </span>
 
-            {/* Compact Felt Swatches */}
+            {/* Live Bankroll & Active Match Pot */}
+            <div className="inline-flex items-center gap-1.5 font-mono font-semibold tabular-nums whitespace-nowrap">
+              <Coins className="w-3.5 h-3.5 text-amber-400" />
+              <span className={balance < 0 ? 'text-red-400' : 'text-emerald-300'}>
+                {formatMoney(balance)}
+              </span>
+              {(state.betAmount ?? 0) > 0 && (
+                <span className="text-amber-300/90 text-[11px]">
+                  (Pot {formatMoney((state.betAmount ?? 0) * 2)})
+                </span>
+              )}
+            </div>
+
+            <span className="text-slate-700" aria-hidden="true">
+              ·
+            </span>
+
+            {/* Compact Owned Felt Swatches */}
             <div className="flex items-center gap-1.5" role="group" aria-label="Table felt color">
-              {THEME_OPTIONS.map((t) => (
+              {TABLE_SKINS.filter((t) => ownedTableThemes.includes(t.id)).map((t) => (
                 <button
                   key={t.id}
                   type="button"
                   onClick={() => onThemeChange(t.id)}
-                  title={t.label}
-                  aria-label={t.label}
+                  title={t.name}
+                  aria-label={t.name}
                   className={`w-4 h-4 rounded-full transition-transform ${
                     state.theme === t.id
                       ? 'ring-2 ring-amber-300 scale-110'
-                      : 'opacity-60 hover:opacity-100'
+                      : 'opacity-65 hover:opacity-100'
                   }`}
-                  style={{ backgroundColor: t.color }}
+                  style={{ backgroundColor: t.feltHex }}
                 />
               ))}
             </div>

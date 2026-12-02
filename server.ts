@@ -12,6 +12,7 @@ import {
 import type {
   AimState,
   ChatEmotePayload,
+  CueSkinId,
   GameStateSnapshot,
   PhysicsTickPayload,
   PlayerInfo,
@@ -71,8 +72,36 @@ function sanitizeName(raw: unknown, fallback: string): string {
 }
 
 function sanitizeTheme(raw: unknown): TableTheme {
-  if (raw === 'blue' || raw === 'green' || raw === 'burgundy') return raw;
+  if (
+    raw === 'blue' ||
+    raw === 'green' ||
+    raw === 'burgundy' ||
+    raw === 'obsidian' ||
+    raw === 'purple'
+  ) {
+    return raw;
+  }
   return 'blue';
+}
+
+function sanitizeCueSkin(raw: unknown): CueSkinId {
+  if (
+    raw === 'classic' ||
+    raw === 'carbon' ||
+    raw === 'royal_gold' ||
+    raw === 'emerald_viper' ||
+    raw === 'neon_cyber' ||
+    raw === 'dragon_ivory'
+  ) {
+    return raw;
+  }
+  return 'classic';
+}
+
+function sanitizeBetAmount(raw: unknown): number {
+  const allowed = [0, 50, 100, 250, 500, 1000];
+  if (typeof raw === 'number' && allowed.includes(raw)) return raw;
+  return 0;
 }
 
 function generateRoomCode(): string {
@@ -98,7 +127,8 @@ function createInitialRoomState(
   p0: PlayerInfo,
   p1: PlayerInfo,
   theme: TableTheme,
-  breakerSeat: PlayerSeat = 0
+  breakerSeat: PlayerSeat = 0,
+  betAmount = 0
 ): GameStateSnapshot {
   const seed = Math.floor(Math.random() * 1_000_000) + 1;
   return {
@@ -121,6 +151,7 @@ function createInitialRoomState(
     turnDurationSec: TURN_DURATION_SEC,
     shotCount: 0,
     rematchVotes: [],
+    betAmount,
   };
 }
 
@@ -224,51 +255,58 @@ async function startServer() {
   }
 
   io.on('connection', (socket) => {
-    socket.on('room:create', (payload: { name?: string; theme?: TableTheme }) => {
-      leaveCurrentRoom(socket.id);
+    socket.on(
+      'room:create',
+      (payload: { name?: string; theme?: TableTheme; cueSkin?: CueSkinId; betAmount?: number }) => {
+        leaveCurrentRoom(socket.id);
 
-      const roomId = generateRoomCode();
-      const name = sanitizeName(payload?.name, 'Player 1');
-      const theme = sanitizeTheme(payload?.theme);
+        const roomId = generateRoomCode();
+        const name = sanitizeName(payload?.name, 'Player 1');
+        const theme = sanitizeTheme(payload?.theme);
+        const cueSkin = sanitizeCueSkin(payload?.cueSkin);
+        const betAmount = sanitizeBetAmount(payload?.betAmount);
 
-      const p0: PlayerInfo = {
-        seat: 0,
-        id: socket.id,
-        name,
-        avatarColor: pickAvatarColor(name + socket.id),
-        group: null,
-        isBot: false,
-        connected: true,
-      };
-      const p1: PlayerInfo = {
-        seat: 1,
-        id: '',
-        name: 'Waiting for opponent...',
-        avatarColor: '#475569',
-        group: null,
-        isBot: false,
-        connected: false,
-      };
+        const p0: PlayerInfo = {
+          seat: 0,
+          id: socket.id,
+          name,
+          avatarColor: pickAvatarColor(name + socket.id),
+          group: null,
+          isBot: false,
+          cueSkin,
+          connected: true,
+        };
+        const p1: PlayerInfo = {
+          seat: 1,
+          id: '',
+          name: 'Waiting for opponent...',
+          avatarColor: '#475569',
+          group: null,
+          isBot: false,
+          cueSkin: 'classic',
+          connected: false,
+        };
 
-      const state = createInitialRoomState(roomId, p0, p1, theme, 0);
-      const room: ServerRoom = {
-        roomId,
-        state,
-        sockets: [socket.id, null],
-        turnTimer: null,
-        physicsInterval: null,
-        tickSeq: 0,
-        createdAt: Date.now(),
-      };
+        const state = createInitialRoomState(roomId, p0, p1, theme, 0, betAmount);
+        const room: ServerRoom = {
+          roomId,
+          state,
+          sockets: [socket.id, null],
+          turnTimer: null,
+          physicsInterval: null,
+          tickSeq: 0,
+          createdAt: Date.now(),
+        };
 
-      rooms.set(roomId, room);
-      socketToRoom.set(socket.id, { roomId, seat: 0 });
-      socket.join(roomId);
+        rooms.set(roomId, room);
+        socketToRoom.set(socket.id, { roomId, seat: 0 });
+        socket.join(roomId);
 
-      socket.emit('room:created', { roomId, seat: 0 as PlayerSeat, state: room.state });
-    });
+        socket.emit('room:created', { roomId, seat: 0 as PlayerSeat, state: room.state });
+      }
+    );
 
-    socket.on('room:join', (payload: { roomId?: string; name?: string }) => {
+    socket.on('room:join', (payload: { roomId?: string; name?: string; cueSkin?: CueSkinId }) => {
       const code = typeof payload?.roomId === 'string' ? payload.roomId.trim().toUpperCase() : '';
       const room = rooms.get(code);
       if (!room) {
@@ -286,6 +324,7 @@ async function startServer() {
       leaveCurrentRoom(socket.id);
 
       const name = sanitizeName(payload?.name, 'Player 2');
+      const cueSkin = sanitizeCueSkin(payload?.cueSkin);
       room.sockets[1] = socket.id;
       room.state.players[1] = {
         seat: 1,
@@ -294,6 +333,7 @@ async function startServer() {
         avatarColor: pickAvatarColor(name + socket.id),
         group: null,
         isBot: false,
+        cueSkin,
         connected: true,
       };
 
@@ -545,7 +585,14 @@ async function startServer() {
         const nextBreaker: PlayerSeat = room.state.winnerSeat === 0 ? 1 : 0;
         const p0: PlayerInfo = { ...room.state.players[0], group: null };
         const p1: PlayerInfo = { ...room.state.players[1], group: null };
-        room.state = createInitialRoomState(room.roomId, p0, p1, room.state.theme, nextBreaker);
+        room.state = createInitialRoomState(
+          room.roomId,
+          p0,
+          p1,
+          room.state.theme,
+          nextBreaker,
+          room.state.betAmount ?? 0
+        );
         scheduleTurnTimer(room);
       }
 

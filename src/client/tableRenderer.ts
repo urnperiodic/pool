@@ -11,8 +11,10 @@ import {
 import type {
   AimPreview,
   BallState,
+  CueSkinId,
   TableTheme,
 } from '../shared/types.ts';
+import { getCueSkin } from './economy.ts';
 
 // Outer wooden frame thickness in table coordinate space
 export const RAIL_THICKNESS = 58;
@@ -30,6 +32,7 @@ export interface PocketAnimation {
 export interface RenderOptions {
   balls: BallState[];
   theme: TableTheme;
+  cueSkin?: CueSkinId;
   aimPreview: AimPreview | null;
   cueAngle: number;
   cuePower: number; // 0 to 1
@@ -101,6 +104,32 @@ const THEME_PALETTES: Record<
     metalLight: '#E5E7EB',
     metalMid: '#B8C0CC',
     metalDark: '#596577',
+  },
+  obsidian: {
+    feltCenter: '#2D3748',
+    feltMid: '#1F2937',
+    feltEdge: '#111827',
+    cushionLight: '#334155',
+    cushionDark: '#0F172A',
+    woodOuter: '#1C130C',
+    woodInner: '#332317',
+    woodHighlight: '#4A3422',
+    metalLight: '#FDE68A',
+    metalMid: '#D97706',
+    metalDark: '#78350F',
+  },
+  purple: {
+    feltCenter: '#6D28D9',
+    feltMid: '#521BA8',
+    feltEdge: '#2E0F66',
+    cushionLight: '#5B21B6',
+    cushionDark: '#260C54',
+    woodOuter: '#151221',
+    woodInner: '#251E3A',
+    woodHighlight: '#3A2F5A',
+    metalLight: '#F1F5F9',
+    metalMid: '#CBD5E1',
+    metalDark: '#64748B',
   },
 };
 
@@ -370,7 +399,18 @@ function drawTableSurface(
     ctx.fillRect(0, 0, TABLE_WIDTH, TABLE_HEIGHT);
   }
 
-  // Cushion rubber strips framing the felt (6 beveled segments)
+  // Recessed felt pocket throats extending behind the cushion mouths into the wall
+  ctx.fillStyle = pal.feltEdge;
+  // 4 corner throat openings
+  ctx.fillRect(-16, -16, 48, 48);
+  ctx.fillRect(TABLE_WIDTH - 32, -16, 48, 48);
+  ctx.fillRect(-16, TABLE_HEIGHT - 32, 48, 48);
+  ctx.fillRect(TABLE_WIDTH - 32, TABLE_HEIGHT - 32, 48, 48);
+  // 2 side pocket throat openings
+  ctx.fillRect(TABLE_WIDTH / 2 - 33, -18, 66, 20);
+  ctx.fillRect(TABLE_WIDTH / 2 - 33, TABLE_HEIGHT - 2, 66, 20);
+
+  // Cushion rubber strips framing the felt (6 beveled segments with angled pocket jaws)
   const cw = 16;
   const drawCushionSegment = (pts: Array<[number, number]>, light: boolean) => {
     ctx.beginPath();
@@ -386,7 +426,7 @@ function drawTableSurface(
 
   drawCushionSegment(
     [
-      [32, -cw],
+      [22, -cw],
       [TABLE_WIDTH / 2 - 26, -cw],
       [TABLE_WIDTH / 2 - 33, 0],
       [42, 0],
@@ -396,7 +436,7 @@ function drawTableSurface(
   drawCushionSegment(
     [
       [TABLE_WIDTH / 2 + 26, -cw],
-      [TABLE_WIDTH - 32, -cw],
+      [TABLE_WIDTH - 22, -cw],
       [TABLE_WIDTH - 42, 0],
       [TABLE_WIDTH / 2 + 33, 0],
     ],
@@ -407,7 +447,7 @@ function drawTableSurface(
       [42, TABLE_HEIGHT],
       [TABLE_WIDTH / 2 - 33, TABLE_HEIGHT],
       [TABLE_WIDTH / 2 - 26, TABLE_HEIGHT + cw],
-      [32, TABLE_HEIGHT + cw],
+      [22, TABLE_HEIGHT + cw],
     ],
     false
   );
@@ -415,25 +455,25 @@ function drawTableSurface(
     [
       [TABLE_WIDTH / 2 + 33, TABLE_HEIGHT],
       [TABLE_WIDTH - 42, TABLE_HEIGHT],
-      [TABLE_WIDTH - 32, TABLE_HEIGHT + cw],
+      [TABLE_WIDTH - 22, TABLE_HEIGHT + cw],
       [TABLE_WIDTH / 2 + 26, TABLE_HEIGHT + cw],
     ],
     false
   );
   drawCushionSegment(
     [
-      [-cw, 32],
+      [-cw, 22],
       [0, 42],
       [0, TABLE_HEIGHT - 42],
-      [-cw, TABLE_HEIGHT - 32],
+      [-cw, TABLE_HEIGHT - 22],
     ],
     true
   );
   drawCushionSegment(
     [
       [TABLE_WIDTH, 42],
-      [TABLE_WIDTH + cw, 32],
-      [TABLE_WIDTH + cw, TABLE_HEIGHT - 32],
+      [TABLE_WIDTH + cw, 22],
+      [TABLE_WIDTH + cw, TABLE_HEIGHT - 22],
       [TABLE_WIDTH, TABLE_HEIGHT - 42],
     ],
     false
@@ -736,12 +776,15 @@ function drawAimGuideline(ctx: CanvasRenderingContext2D, preview: AimPreview) {
   ctx.lineTo(preview.endX, preview.endY);
   ctx.stroke();
 
-  // Ghost cue ball circle at exact impact point
+  // Ghost cue ball circle at exact impact point (subtler & smaller when aiming at a cushion wall)
+  const ghostR = preview.hitWall ? BALL_RADIUS * 0.78 : BALL_RADIUS;
   ctx.beginPath();
-  ctx.arc(preview.endX, preview.endY, BALL_RADIUS, 0, Math.PI * 2);
-  ctx.strokeStyle = lineColor;
-  ctx.lineWidth = 1.4;
-  ctx.fillStyle = preview.isLegalTarget
+  ctx.arc(preview.endX, preview.endY, ghostR, 0, Math.PI * 2);
+  ctx.strokeStyle = preview.hitWall ? 'rgba(255, 255, 255, 0.58)' : lineColor;
+  ctx.lineWidth = preview.hitWall ? 1.15 : 1.4;
+  ctx.fillStyle = preview.hitWall
+    ? 'rgba(255, 255, 255, 0.05)'
+    : preview.isLegalTarget
     ? 'rgba(255, 255, 255, 0.09)'
     : 'rgba(239, 68, 68, 0.16)';
   ctx.fill();
@@ -766,11 +809,11 @@ function drawAimGuideline(ctx: CanvasRenderingContext2D, preview: AimPreview) {
         preview.targetEndX,
         preview.targetEndY
       );
-      grad.addColorStop(0, 'rgba(255, 255, 255, 0.88)');
-      grad.addColorStop(1, 'rgba(255, 255, 255, 0.06)');
+      grad.addColorStop(0, 'rgba(255, 255, 255, 0.84)');
+      grad.addColorStop(1, 'rgba(255, 255, 255, 0.04)');
 
       ctx.strokeStyle = grad;
-      ctx.lineWidth = 1.8;
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.moveTo(preview.hitBallX, preview.hitBallY);
       ctx.lineTo(preview.targetEndX, preview.targetEndY);
@@ -790,15 +833,15 @@ function drawAimGuideline(ctx: CanvasRenderingContext2D, preview: AimPreview) {
         );
 
         if (preview.hasSpinEffect) {
-          cueGrad.addColorStop(0, 'rgba(251, 191, 36, 0.85)');
-          cueGrad.addColorStop(1, 'rgba(251, 191, 36, 0.1)');
+          cueGrad.addColorStop(0, 'rgba(251, 191, 36, 0.82)');
+          cueGrad.addColorStop(1, 'rgba(251, 191, 36, 0.08)');
         } else {
-          cueGrad.addColorStop(0, 'rgba(255, 255, 255, 0.56)');
-          cueGrad.addColorStop(1, 'rgba(255, 255, 255, 0.06)');
+          cueGrad.addColorStop(0, 'rgba(255, 255, 255, 0.5)');
+          cueGrad.addColorStop(1, 'rgba(255, 255, 255, 0.05)');
         }
 
         ctx.strokeStyle = cueGrad;
-        ctx.lineWidth = preview.hasSpinEffect ? 1.6 : 1.3;
+        ctx.lineWidth = preview.hasSpinEffect ? 1.45 : 1.2;
         ctx.setLineDash([3, 3]);
         ctx.beginPath();
         ctx.moveTo(preview.endX, preview.endY);
@@ -812,7 +855,7 @@ function drawAimGuideline(ctx: CanvasRenderingContext2D, preview: AimPreview) {
     preview.wallReflectEndX !== undefined &&
     preview.wallReflectEndY !== undefined
   ) {
-    // Compact cushion rebound preview (bends live with Left/Right English spin)
+    // Very short, subtle cushion rebound stub (bends gently with English without giving away bank shots)
     const wallGrad = ctx.createLinearGradient(
       preview.endX,
       preview.endY,
@@ -820,16 +863,16 @@ function drawAimGuideline(ctx: CanvasRenderingContext2D, preview: AimPreview) {
       preview.wallReflectEndY
     );
     if (preview.hasSpinEffect) {
-      wallGrad.addColorStop(0, 'rgba(251, 191, 36, 0.78)');
-      wallGrad.addColorStop(1, 'rgba(251, 191, 36, 0.08)');
+      wallGrad.addColorStop(0, 'rgba(251, 191, 36, 0.65)');
+      wallGrad.addColorStop(1, 'rgba(251, 191, 36, 0.02)');
     } else {
-      wallGrad.addColorStop(0, 'rgba(255, 255, 255, 0.52)');
-      wallGrad.addColorStop(1, 'rgba(255, 255, 255, 0.05)');
+      wallGrad.addColorStop(0, 'rgba(255, 255, 255, 0.42)');
+      wallGrad.addColorStop(1, 'rgba(255, 255, 255, 0.02)');
     }
 
     ctx.strokeStyle = wallGrad;
-    ctx.lineWidth = preview.hasSpinEffect ? 1.5 : 1.3;
-    ctx.setLineDash([4, 4]);
+    ctx.lineWidth = preview.hasSpinEffect ? 1.3 : 1.1;
+    ctx.setLineDash([3, 3]);
     ctx.beginPath();
     ctx.moveTo(preview.endX, preview.endY);
     ctx.lineTo(preview.wallReflectEndX, preview.wallReflectEndY);
@@ -850,8 +893,10 @@ function drawCueStick(
   cueY: number,
   angle: number,
   power: number,
-  strikeAnim: number
+  strikeAnim: number,
+  skinId?: CueSkinId
 ) {
+  const skin = getCueSkin(skinId);
   ctx.save();
   ctx.translate(RAIL_THICKNESS + cueX, RAIL_THICKNESS + cueY);
   ctx.rotate(angle);
@@ -878,19 +923,19 @@ function drawCueStick(
   ctx.fill();
   ctx.restore();
 
-  // Blue chalked leather tip
-  ctx.fillStyle = '#2563EB';
+  // Chalked leather tip
+  ctx.fillStyle = skin.tipColor;
   ctx.fillRect(tipX - 5, -tipHalfW, 5, tipHalfW * 2);
 
-  // Ivory ferrule
-  ctx.fillStyle = '#F8FAFC';
+  // Ferrule
+  ctx.fillStyle = skin.ferruleColor;
   ctx.fillRect(tipX - 15, -tipHalfW * 1.05, 10, tipHalfW * 2.1);
 
-  // Tapered Maple Shaft
+  // Tapered Shaft
   const shaftGrad = ctx.createLinearGradient(0, -5, 0, 5);
-  shaftGrad.addColorStop(0, '#F5DEB3');
-  shaftGrad.addColorStop(0.32, '#FFF5DC');
-  shaftGrad.addColorStop(1, '#BC8F55');
+  shaftGrad.addColorStop(0, skin.shaftTop);
+  shaftGrad.addColorStop(0.32, skin.shaftMid);
+  shaftGrad.addColorStop(1, skin.shaftBottom);
 
   ctx.beginPath();
   ctx.moveTo(tipX - 15, -tipHalfW * 1.05);
@@ -901,20 +946,20 @@ function drawCueStick(
   ctx.fillStyle = shaftGrad;
   ctx.fill();
 
-  // Brushed brass joint collar
+  // Joint collar
   const collarGrad = ctx.createLinearGradient(0, -5, 0, 5);
-  collarGrad.addColorStop(0, '#9A6F22');
-  collarGrad.addColorStop(0.45, '#FDE68A');
-  collarGrad.addColorStop(1, '#785116');
+  collarGrad.addColorStop(0, skin.collarTop);
+  collarGrad.addColorStop(0.45, skin.collarMid);
+  collarGrad.addColorStop(1, skin.collarBottom);
   ctx.fillStyle = collarGrad;
   ctx.fillRect(tipX - 223, -4.8, 7, 9.6);
 
-  // Inlaid Ebony & Rosewood Butt
+  // Inlaid Butt
   const buttGrad = ctx.createLinearGradient(0, -6.5, 0, 6.5);
-  buttGrad.addColorStop(0, '#2C1A13');
-  buttGrad.addColorStop(0.34, '#623724');
-  buttGrad.addColorStop(0.7, '#1B100C');
-  buttGrad.addColorStop(1, '#0C0705');
+  buttGrad.addColorStop(0, skin.buttTop);
+  buttGrad.addColorStop(0.34, skin.buttMid);
+  buttGrad.addColorStop(0.7, skin.buttTop);
+  buttGrad.addColorStop(1, skin.buttBottom);
 
   ctx.beginPath();
   ctx.moveTo(tipX - 223, -4.8);
@@ -925,8 +970,8 @@ function drawCueStick(
   ctx.fillStyle = buttGrad;
   ctx.fill();
 
-  // Pearlescent diamond inlays along the forearm
-  ctx.fillStyle = 'rgba(255, 248, 231, 0.82)';
+  // Diamond inlays along the forearm
+  ctx.fillStyle = skin.inlayColor;
   for (const dx of [tipX - 242, tipX - 255]) {
     ctx.beginPath();
     ctx.moveTo(dx + 4, 0);
@@ -937,19 +982,19 @@ function drawCueStick(
     ctx.fill();
   }
 
-  // Gold accent rings
-  ctx.fillStyle = '#F59E0B';
+  // Accent rings
+  ctx.fillStyle = skin.ringColor;
   ctx.fillRect(tipX - 268, -5.2, 3.5, 10.4);
   ctx.fillRect(tipX - 356, -6.0, 4.5, 12.0);
 
-  // Textured Irish linen wrap
-  ctx.fillStyle = 'rgba(12, 18, 28, 0.78)';
+  // Grip wrap
+  ctx.fillStyle = skin.wrapColor;
   ctx.fillRect(tipX - 352, -5.8, 84, 11.6);
 
   // Rubber butt bumper
   ctx.beginPath();
   ctx.roundRect(tipX - cueLength, -buttHalfW, 8, buttHalfW * 2, [3, 0, 0, 3]);
-  ctx.fillStyle = '#1E293B';
+  ctx.fillStyle = skin.bumperColor;
   ctx.fill();
 
   ctx.restore();
@@ -1028,6 +1073,14 @@ export function renderPoolTable(ctx: CanvasRenderingContext2D, opts: RenderOptio
   // 5. Cue Stick
   const cueBall = opts.balls.find((b) => b.id === 0);
   if (opts.showCue && cueBall && !cueBall.pocketed) {
-    drawCueStick(ctx, cueBall.x, cueBall.y, opts.cueAngle, opts.cuePower, opts.cueStrikeAnim);
+    drawCueStick(
+      ctx,
+      cueBall.x,
+      cueBall.y,
+      opts.cueAngle,
+      opts.cuePower,
+      opts.cueStrikeAnim,
+      opts.cueSkin
+    );
   }
 }

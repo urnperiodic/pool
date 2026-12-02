@@ -1,9 +1,12 @@
 import React, { useRef, useState } from 'react';
+import type { CueSkinId } from '../../shared/types.ts';
+import { getCueSkin } from '../economy.ts';
 
 interface PowerSliderProps {
   power: number; // 0 to 1
   disabled: boolean;
   spectating?: boolean;
+  cueSkin?: CueSkinId;
   onPowerChange: (power: number) => void;
   onShoot: (power: number) => void;
   onCancel: () => void;
@@ -18,10 +21,12 @@ export const PowerSlider: React.FC<PowerSliderProps> = ({
   power,
   disabled,
   spectating = false,
+  cueSkin,
   onPowerChange,
   onShoot,
   onCancel,
 }) => {
+  const skin = getCueSkin(cueSkin);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const startYRef = useRef<number>(0);
   const powerRef = useRef<number>(0);
@@ -128,11 +133,21 @@ export const PowerSlider: React.FC<PowerSliderProps> = ({
             transform: `translateY(${10 + power * 175}px)`,
           }}
         >
-          <div className="w-2.5 h-2 rounded-t-sm bg-blue-500" />
-          <div className="w-2.5 h-2 bg-slate-100" />
-          <div className="w-3 h-24 bg-gradient-to-r from-[#c8965a] via-[#fff0cf] to-[#a97841]" />
-          <div className="w-3 h-1.5 bg-amber-300" />
-          <div className="w-3.5 h-28 rounded-b-sm bg-gradient-to-r from-[#2c1912] via-[#5a3220] to-[#140b08]" />
+          <div className="w-2.5 h-2 rounded-t-sm" style={{ backgroundColor: skin.tipColor }} />
+          <div className="w-2.5 h-2" style={{ backgroundColor: skin.ferruleColor }} />
+          <div
+            className="w-3 h-24"
+            style={{
+              background: `linear-gradient(to right, ${skin.shaftBottom}, ${skin.shaftMid}, ${skin.shaftTop})`,
+            }}
+          />
+          <div className="w-3 h-1.5" style={{ backgroundColor: skin.collarMid }} />
+          <div
+            className="w-3.5 h-28 rounded-b-sm"
+            style={{
+              background: `linear-gradient(to right, ${skin.buttBottom}, ${skin.buttMid}, ${skin.buttTop})`,
+            }}
+          />
         </div>
 
         {!dragging && !locked && power < 0.02 && (

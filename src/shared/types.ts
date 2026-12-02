@@ -2,7 +2,14 @@ export type BallGroup = 'solids' | 'stripes' | null;
 export type PlayerSeat = 0 | 1;
 export type BotDifficulty = 'rookie' | 'pro' | 'master';
 export type GameMode = 'online' | 'bot' | 'local';
-export type TableTheme = 'blue' | 'green' | 'burgundy';
+export type TableTheme = 'blue' | 'green' | 'burgundy' | 'obsidian' | 'purple';
+export type CueSkinId =
+  | 'classic'
+  | 'carbon'
+  | 'royal_gold'
+  | 'emerald_viper'
+  | 'neon_cyber'
+  | 'dragon_ivory';
 
 export type TurnPhase = 'aiming' | 'shooting' | 'ball_in_hand' | 'game_over';
 
@@ -48,6 +55,7 @@ export interface PlayerInfo {
   group: BallGroup;
   isBot: boolean;
   difficulty?: BotDifficulty;
+  cueSkin?: CueSkinId;
   connected: boolean;
 }
 
@@ -106,6 +114,7 @@ export interface GameStateSnapshot {
   turnDurationSec: number;
   shotCount: number;
   rematchVotes: PlayerSeat[];
+  betAmount?: number;
 }
 
 export interface ChatEmotePayload {
@@ -161,14 +170,14 @@ export const FOOT_SPOT_X = 740;
 export const FOOT_SPOT_Y = 250;
 export const TURN_DURATION_SEC = 35;
 
-// Pocket geometry tuned for authentic 8 Ball Pool feel
+// Pocket geometry recessed cleanly INSIDE the cushion walls & rail corners
 export const POCKETS: PocketDef[] = [
-  { id: 0, x: 10, y: 10, radius: 27, label: 'Top Left', isCorner: true },
-  { id: 1, x: TABLE_WIDTH / 2, y: -3, radius: 24.5, label: 'Top Side', isCorner: false },
-  { id: 2, x: TABLE_WIDTH - 10, y: 10, radius: 27, label: 'Top Right', isCorner: true },
-  { id: 3, x: 10, y: TABLE_HEIGHT - 10, radius: 27, label: 'Bottom Left', isCorner: true },
-  { id: 4, x: TABLE_WIDTH / 2, y: TABLE_HEIGHT + 3, radius: 24.5, label: 'Bottom Side', isCorner: false },
-  { id: 5, x: TABLE_WIDTH - 10, y: TABLE_HEIGHT - 10, radius: 27, label: 'Bottom Right', isCorner: true },
+  { id: 0, x: -7, y: -7, radius: 26, label: 'Top Left', isCorner: true },
+  { id: 1, x: TABLE_WIDTH / 2, y: -16, radius: 24, label: 'Top Side', isCorner: false },
+  { id: 2, x: TABLE_WIDTH + 7, y: -7, radius: 26, label: 'Top Right', isCorner: true },
+  { id: 3, x: -7, y: TABLE_HEIGHT + 7, radius: 26, label: 'Bottom Left', isCorner: true },
+  { id: 4, x: TABLE_WIDTH / 2, y: TABLE_HEIGHT + 16, radius: 24, label: 'Bottom Side', isCorner: false },
+  { id: 5, x: TABLE_WIDTH + 7, y: TABLE_HEIGHT + 7, radius: 26, label: 'Bottom Right', isCorner: true },
 ];
 
 export const BALL_COLORS: Record<number, { base: string; stripe: boolean; name: string }> = {

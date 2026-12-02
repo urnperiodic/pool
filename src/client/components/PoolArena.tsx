@@ -21,6 +21,7 @@ import type {
   AimState,
   BallState,
   ChatEmotePayload,
+  CueSkinId,
   GameStateSnapshot,
   PhysicsTickPayload,
   PlayerSeat,
@@ -50,14 +51,25 @@ import {
   renderPoolTable,
 } from '../tableRenderer.ts';
 import type { PocketAnimation } from '../tableRenderer.ts';
+import { formatMoney } from '../economy.ts';
 import { soundEngine } from '../sound.ts';
 import { GameHud } from './GameHud.tsx';
 import { PowerSlider } from './PowerSlider.tsx';
 import { SpinControl } from './SpinControl.tsx';
 
+export interface PayoutNotice {
+  delta: number;
+  debtResetTriggered: boolean;
+  newBalance: number;
+}
+
 interface PoolArenaProps {
   gameState: GameStateSnapshot;
   mySeat: PlayerSeat | null;
+  balance: number;
+  ownedTableThemes: TableTheme[];
+  equippedCueSkin: CueSkinId;
+  lastPayout: PayoutNotice | null;
   remoteAim: AimState | null;
   incomingShot: { seat: PlayerSeat; shot: ShotParams; ballsBefore: BallState[]; seq: number } | null;
   physicsTickListenerRef: React.MutableRefObject<((payload: PhysicsTickPayload) => void) | null>;
@@ -98,6 +110,10 @@ function shortestAngleDelta(from: number, to: number): number {
 export const PoolArena: React.FC<PoolArenaProps> = ({
   gameState,
   mySeat,
+  balance,
+  ownedTableThemes,
+  equippedCueSkin,
+  lastPayout,
   remoteAim,
   incomingShot,
   physicsTickListenerRef,
@@ -150,6 +166,8 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
   stateRef.current = gameState;
   const mySeatRef = useRef<PlayerSeat | null>(mySeat);
   mySeatRef.current = mySeat;
+  const equippedCueSkinRef = useRef<CueSkinId>(equippedCueSkin);
+  equippedCueSkinRef.current = equippedCueSkin;
 
   const lastAimEmitRef = useRef<number>(0);
   const lastCueMoveEmitRef = useRef<number>(0);
@@ -456,18 +474,19 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
       return;
     }
 
-    const botPlayer = gameState.players[1];
+    const snap = stateRef.current;
+    const botPlayer = snap.players[1];
     const difficulty = botPlayer.difficulty ?? 'pro';
-    const currentBalls = cloneBalls(gameState.balls);
+    const currentBalls = cloneBalls(snap.balls);
     const cue = currentBalls.find((b) => b.id === 0);
     if (!cue) return;
 
     let targetCueX = cue.x;
     let targetCueY = cue.y;
-    const needsPlacement = gameState.phase === 'ball_in_hand';
+    const needsPlacement = snap.phase === 'ball_in_hand';
 
     if (needsPlacement) {
-      const spot = chooseBotCueBallPosition(currentBalls, botPlayer.group, gameState.kitchenOnly);
+      const spot = chooseBotCueBallPosition(currentBalls, botPlayer.group, snap.kitchenOnly);
       targetCueX = spot.x;
       targetCueY = spot.y;
       cue.x = spot.x;
@@ -475,7 +494,7 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
       cue.pocketed = false;
     }
 
-    const shot = computeBotShot(currentBalls, botPlayer.group, gameState.isBreak, difficulty);
+    const shot = computeBotShot(currentBalls, botPlayer.group, snap.isBreak, difficulty);
 
     const timer = window.setTimeout(() => {
       if (stateRef.current.currentTurn !== 1 || stateRef.current.phase === 'game_over') return;
@@ -502,16 +521,7 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
     return () => {
       window.clearTimeout(timer);
     };
-  }, [
-    gameState.mode,
-    gameState.currentTurn,
-    gameState.phase,
-    gameState.shotCount,
-    gameState.isBreak,
-    gameState.kitchenOnly,
-    gameState.balls,
-    gameState.players,
-  ]);
+  }, [gameState.mode, gameState.currentTurn, gameState.phase, gameState.shotCount]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -653,10 +663,11 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
             setOpponentPower(0);
             onLocalStateUpdate({
               ...st,
+              balls: cloneBalls(ballsRef.current),
               phase: 'shooting',
               calledPocket: choreo.shot.calledPocket,
             });
-            beginLocalShotSimulation(choreo.shot, balls);
+            beginLocalShotSimulation(choreo.shot, ballsRef.current);
           }
         }
       }
@@ -669,22 +680,24 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
       }
 
       if (animatingShotRef.current && physCtxRef.current) {
+        // Always read the live ballsRef.current so newly-started bot shots use the post-impulse array!
+        const simBalls = ballsRef.current;
         accumulator += frameDt;
         const soundEvents: SoundEvent[] = [];
         let stillMoving = true;
 
         let safetySteps = 0;
         while (accumulator >= FIXED_DT && safetySteps < 14) {
-          const prevUnpocketed = balls
+          const prevUnpocketed = simBalls
             .filter((b) => !b.pocketed)
             .map((b) => ({ id: b.id, x: b.x, y: b.y }));
 
-          stillMoving = stepPhysics(balls, physCtxRef.current, FIXED_DT, soundEvents);
+          stillMoving = stepPhysics(simBalls, physCtxRef.current, FIXED_DT, soundEvents);
           accumulator -= FIXED_DT;
           safetySteps++;
 
           for (const prev of prevUnpocketed) {
-            const after = balls.find((b) => b.id === prev.id);
+            const after = simBalls.find((b) => b.id === prev.id);
             if (after && after.pocketed && after.pocketId !== null) {
               pocketAnimsRef.current.push({
                 ballId: after.id,
@@ -712,7 +725,7 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
           physCtxRef.current = null;
 
           if (st.mode !== 'online') {
-            const ballsAfter = cloneBalls(balls);
+            const ballsAfter = cloneBalls(simBalls);
             const res: ShotResolution = evaluateShot({
               ballsBefore: ballsBeforeShotRef.current,
               ballsAfter,
@@ -778,6 +791,7 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
           ctx.save();
           ctx.scale(dpr, dpr);
 
+          const renderBalls = ballsRef.current;
           const isOnlineOpponentAiming =
             st.mode === 'online' &&
             mySeatRef.current !== st.currentTurn &&
@@ -802,29 +816,42 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
                 st.players[0].connected &&
                 st.players[1].connected));
 
+          const botReadyToCue =
+            st.mode === 'bot' &&
+            st.currentTurn === 1 &&
+            botChoreoRef.current !== null &&
+            botChoreoRef.current.stage !== 'placing';
+
           const showCue =
             st.phase !== 'game_over' &&
             (cueStrikeAnimRef.current > 0 ||
               (!animatingShotRef.current &&
                 st.phase !== 'shooting' &&
-                !(st.phase === 'ball_in_hand' && !st.isBreak) &&
+                (botReadyToCue || !(st.phase === 'ball_in_hand' && !st.isBreak)) &&
                 !(st.mode === 'online' && !st.players[1].connected)));
 
           const activeGrp = st.players[st.currentTurn].group;
-          const onEight = isPlayerOnEightBall(balls, activeGrp);
+          const onEight = isPlayerOnEightBall(renderBalls, activeGrp);
 
           const activeSpin = isOnlineOpponentAiming
             ? remoteAimSmoothRef.current.spin
+            : st.mode === 'bot' && st.currentTurn === 1 && botChoreoRef.current
+            ? botChoreoRef.current.shot.spin
             : spinRef.current;
 
           const aimPreview =
             showCue && cueStrikeAnimRef.current === 0
-              ? computeAimPreview(balls, activeAngle, activeGrp, st.isBreak, activeSpin)
+              ? computeAimPreview(renderBalls, activeAngle, activeGrp, st.isBreak, activeSpin)
               : null;
 
+          const activeCueSkin =
+            st.players[st.currentTurn].cueSkin ??
+            (localControlNow ? equippedCueSkinRef.current : 'classic');
+
           renderPoolTable(ctx, {
-            balls,
+            balls: renderBalls,
             theme: st.theme,
+            cueSkin: activeCueSkin,
             aimPreview,
             cueAngle: activeAngle,
             cuePower: activePower,
@@ -1043,6 +1070,8 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
     !isWaitingForOpponent && gameState.phase !== 'game_over' && !isMyTurn;
   const displayedPower = isWatchingOpponent ? opponentPower : uiPower;
   const displayedSpin = isWatchingOpponent ? opponentSpin : uiSpin;
+  const activeCueSkin =
+    activePlayer.cueSkin ?? (isMyTurn ? equippedCueSkin : 'classic');
 
   return (
     <div className="min-h-full flex flex-col billiard-hall-bg text-slate-100 select-none">
@@ -1050,6 +1079,8 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
       <GameHud
         state={gameState}
         mySeat={mySeat}
+        balance={balance}
+        ownedTableThemes={ownedTableThemes}
         muted={muted}
         onToggleMute={onToggleMute}
         onThemeChange={onThemeChange}
@@ -1088,6 +1119,7 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
               power={displayedPower}
               disabled={!canInteract || (gameState.phase === 'ball_in_hand' && !gameState.isBreak)}
               spectating={isWatchingOpponent}
+              cueSkin={activeCueSkin}
               onPowerChange={(p) => {
                 powerRef.current = p;
                 setUiPower(p);
@@ -1228,6 +1260,33 @@ export const PoolArena: React.FC<PoolArenaProps> = ({
                       Shots played: {gameState.shotCount}
                     </p>
                   </div>
+
+                  {lastPayout && lastPayout.delta !== 0 && (
+                    <div
+                      className={`w-full px-4 py-2.5 rounded-xl border text-xs font-semibold flex flex-col gap-1 ${
+                        lastPayout.debtResetTriggered
+                          ? 'bg-amber-500/10 border-amber-400/35 text-amber-200'
+                          : lastPayout.delta > 0
+                          ? 'bg-emerald-500/12 border-emerald-400/35 text-emerald-300'
+                          : 'bg-red-500/12 border-red-400/35 text-red-300'
+                      }`}
+                    >
+                      <span className="font-mono text-sm font-bold tabular-nums">
+                        {lastPayout.delta > 0
+                          ? `+${formatMoney(lastPayout.delta)} Won`
+                          : `${formatMoney(lastPayout.delta)} Lost`}
+                      </span>
+                      {lastPayout.debtResetTriggered ? (
+                        <span className="text-[11px] text-amber-300/90">
+                          Reached -$1,000 debt limit — Balance reset to $0
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-slate-300 font-mono tabular-nums">
+                          Balance: {formatMoney(lastPayout.newBalance)}
+                        </span>
+                      )}
+                    </div>
+                  )}
 
                   <div className="flex items-center gap-3 w-full pt-1">
                     {gameState.mode === 'online' ? (

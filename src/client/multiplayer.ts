@@ -10,6 +10,7 @@ import type {
   AimState,
   BallState,
   ChatEmotePayload,
+  CueSkinId,
   GameStateSnapshot,
   PhysicsTickPayload,
   PlayerInfo,
@@ -47,7 +48,7 @@ export interface MultiplayerHandlers {
 }
 
 type P2PMessage =
-  | { type: 'room:join'; name: string }
+  | { type: 'room:join'; name: string; cueSkin?: CueSkinId }
   | { type: 'room:joined'; roomId: string; seat: PlayerSeat; state: GameStateSnapshot }
   | { type: 'room:state'; state: GameStateSnapshot }
   | { type: 'room:error'; message: string }
@@ -106,7 +107,8 @@ function createInitialP2PState(
   p0: PlayerInfo,
   p1: PlayerInfo,
   theme: TableTheme,
-  breakerSeat: PlayerSeat = 0
+  breakerSeat: PlayerSeat = 0,
+  betAmount = 0
 ): GameStateSnapshot {
   const seed = Math.floor(Math.random() * 1_000_000) + 1;
   return {
@@ -129,6 +131,7 @@ function createInitialP2PState(
     turnDurationSec: TURN_DURATION_SEC,
     shotCount: 0,
     rematchVotes: [],
+    betAmount,
   };
 }
 
@@ -294,19 +297,24 @@ class MultiplayerClient {
 
   // ---------------- ROOM ACTIONS ----------------
 
-  public createRoom(name: string, theme: TableTheme): void {
+  public createRoom(
+    name: string,
+    theme: TableTheme,
+    cueSkin: CueSkinId = 'classic',
+    betAmount = 0
+  ): void {
     const cleanName = sanitizeName(name, 'Player 1');
     if (this.transport === 'socketio' && this.socket) {
       this.busy = true;
       this.emitStatus();
-      this.socket.emit('room:create', { name: cleanName, theme });
+      this.socket.emit('room:create', { name: cleanName, theme, cueSkin, betAmount });
       return;
     }
 
-    this.createP2PRoom(cleanName, theme);
+    this.createP2PRoom(cleanName, theme, cueSkin, betAmount);
   }
 
-  public joinRoom(roomCode: string, name: string): void {
+  public joinRoom(roomCode: string, name: string, cueSkin: CueSkinId = 'classic'): void {
     const cleanCode = roomCode.trim().toUpperCase();
     const cleanName = sanitizeName(name, 'Player 2');
     if (!cleanCode || cleanCode.length < 4) {
@@ -317,11 +325,11 @@ class MultiplayerClient {
     if (this.transport === 'socketio' && this.socket) {
       this.busy = true;
       this.emitStatus();
-      this.socket.emit('room:join', { roomId: cleanCode, name: cleanName });
+      this.socket.emit('room:join', { roomId: cleanCode, name: cleanName, cueSkin });
       return;
     }
 
-    this.joinP2PRoom(cleanCode, cleanName);
+    this.joinP2PRoom(cleanCode, cleanName, cueSkin);
   }
 
   public leaveRoom(): void {
@@ -463,7 +471,12 @@ class MultiplayerClient {
     }
   }
 
-  private createP2PRoom(hostName: string, theme: TableTheme): void {
+  private createP2PRoom(
+    hostName: string,
+    theme: TableTheme,
+    cueSkin: CueSkinId,
+    betAmount: number
+  ): void {
     this.cleanupP2P();
     this.busy = true;
     this.emitStatus();
@@ -483,6 +496,7 @@ class MultiplayerClient {
         avatarColor: pickAvatarColor(hostName + roomId),
         group: null,
         isBot: false,
+        cueSkin,
         connected: true,
       };
       const p1: PlayerInfo = {
@@ -492,10 +506,11 @@ class MultiplayerClient {
         avatarColor: '#475569',
         group: null,
         isBot: false,
+        cueSkin: 'classic',
         connected: false,
       };
 
-      const state = createInitialP2PState(roomId, p0, p1, theme, 0);
+      const state = createInitialP2PState(roomId, p0, p1, theme, 0, betAmount);
       this.p2pState = state;
       this.busy = false;
       this.emitStatus();
@@ -549,14 +564,14 @@ class MultiplayerClient {
       this.emitStatus();
       if (err.type === 'unavailable-id') {
         // Rare collision, retry with fresh code
-        this.createP2PRoom(hostName, theme);
+        this.createP2PRoom(hostName, theme, cueSkin, betAmount);
         return;
       }
       this.handlers.onRoomError?.('Could not open online room. Please check your connection and try again.');
     });
   }
 
-  private joinP2PRoom(roomId: string, guestName: string): void {
+  private joinP2PRoom(roomId: string, guestName: string, cueSkin: CueSkinId): void {
     this.cleanupP2P();
     this.busy = true;
     this.emitStatus();
@@ -584,7 +599,7 @@ class MultiplayerClient {
 
       conn.on('open', () => {
         if (this.conn !== conn) return;
-        this.sendP2P({ type: 'room:join', name: guestName });
+        this.sendP2P({ type: 'room:join', name: guestName, cueSkin });
       });
 
       conn.on('data', (raw) => {
@@ -694,6 +709,7 @@ class MultiplayerClient {
         avatarColor: pickAvatarColor(guestName + (st.roomId || '')),
         group: null,
         isBot: false,
+        cueSkin: msg.cueSkin ?? 'classic',
         connected: true,
       };
       st.lastBanner = `${st.players[st.currentTurn].name} to break`;
@@ -902,7 +918,14 @@ class MultiplayerClient {
       const nextBreaker: PlayerSeat = st.winnerSeat === 0 ? 1 : 0;
       const p0: PlayerInfo = { ...st.players[0], group: null };
       const p1: PlayerInfo = { ...st.players[1], group: null };
-      this.p2pState = createInitialP2PState(st.roomId || '', p0, p1, st.theme, nextBreaker);
+      this.p2pState = createInitialP2PState(
+        st.roomId || '',
+        p0,
+        p1,
+        st.theme,
+        nextBreaker,
+        st.betAmount ?? 0
+      );
       this.scheduleP2PHostTurnTimer();
     }
 

@@ -197,9 +197,9 @@ function rotateBallQuaternion(ball: BallState, dx: number, dy: number): void {
  * Checks whether a ball is near a pocket opening so cushion collision skips the pocket gap.
  */
 function isNearPocketMouth(x: number, y: number): boolean {
-  // Corner mouths
-  const cornerMouth = 36;
-  const sideMouth = 29;
+  // Corner mouths leading into recessed wall pockets
+  const cornerMouth = 39;
+  const sideMouth = 30;
   if (x < cornerMouth && y < cornerMouth) return true;
   if (x > TABLE_WIDTH - cornerMouth && y < cornerMouth) return true;
   if (x < cornerMouth && y > TABLE_HEIGHT - cornerMouth) return true;
@@ -212,26 +212,26 @@ function isNearPocketMouth(x: number, y: number): boolean {
   return false;
 }
 
-// Rounded pocket jaw knuckles (posts at the edges of every pocket mouth)
+// Rounded pocket jaw knuckles aligned with the angled cushion jaws
 const POCKET_KNUCKLES: Array<{ x: number; y: number; r: number }> = [
   // Top-left corner jaws
-  { x: 40, y: -3, r: 5 },
-  { x: -3, y: 40, r: 5 },
+  { x: 42, y: -2, r: 5 },
+  { x: -2, y: 42, r: 5 },
   // Top-right corner jaws
-  { x: TABLE_WIDTH - 40, y: -3, r: 5 },
-  { x: TABLE_WIDTH + 3, y: 40, r: 5 },
+  { x: TABLE_WIDTH - 42, y: -2, r: 5 },
+  { x: TABLE_WIDTH + 2, y: 42, r: 5 },
   // Bottom-left corner jaws
-  { x: 40, y: TABLE_HEIGHT + 3, r: 5 },
-  { x: -3, y: TABLE_HEIGHT - 40, r: 5 },
+  { x: 42, y: TABLE_HEIGHT + 2, r: 5 },
+  { x: -2, y: TABLE_HEIGHT - 42, r: 5 },
   // Bottom-right corner jaws
-  { x: TABLE_WIDTH - 40, y: TABLE_HEIGHT + 3, r: 5 },
-  { x: TABLE_WIDTH + 3, y: TABLE_HEIGHT - 40, r: 5 },
+  { x: TABLE_WIDTH - 42, y: TABLE_HEIGHT + 2, r: 5 },
+  { x: TABLE_WIDTH + 2, y: TABLE_HEIGHT - 42, r: 5 },
   // Top side pocket jaws
-  { x: TABLE_WIDTH / 2 - 31, y: -3, r: 4.5 },
-  { x: TABLE_WIDTH / 2 + 31, y: -3, r: 4.5 },
+  { x: TABLE_WIDTH / 2 - 33, y: -2, r: 4.5 },
+  { x: TABLE_WIDTH / 2 + 33, y: -2, r: 4.5 },
   // Bottom side pocket jaws
-  { x: TABLE_WIDTH / 2 - 31, y: TABLE_HEIGHT + 3, r: 4.5 },
-  { x: TABLE_WIDTH / 2 + 31, y: TABLE_HEIGHT + 3, r: 4.5 },
+  { x: TABLE_WIDTH / 2 - 33, y: TABLE_HEIGHT + 2, r: 4.5 },
+  { x: TABLE_WIDTH / 2 + 33, y: TABLE_HEIGHT + 2, r: 4.5 },
 ];
 
 export function stepPhysics(
@@ -397,21 +397,21 @@ export function stepPhysics(
         }
       }
 
-      // Hard outer rail clamp in case a ball glances deep into a pocket edge without dropping
-      const margin = 4;
+      // Hard outer pocket-throat safety boundary behind the recessed wall pockets
+      const margin = 18;
       if (b.x < -margin) {
         b.x = -margin;
-        b.vx = Math.abs(b.vx) * 0.6;
+        b.vx = Math.abs(b.vx) * 0.55;
       } else if (b.x > TABLE_WIDTH + margin) {
         b.x = TABLE_WIDTH + margin;
-        b.vx = -Math.abs(b.vx) * 0.6;
+        b.vx = -Math.abs(b.vx) * 0.55;
       }
       if (b.y < -margin) {
         b.y = -margin;
-        b.vy = Math.abs(b.vy) * 0.6;
+        b.vy = Math.abs(b.vy) * 0.55;
       } else if (b.y > TABLE_HEIGHT + margin) {
         b.y = TABLE_HEIGHT + margin;
-        b.vy = -Math.abs(b.vy) * 0.6;
+        b.vy = -Math.abs(b.vy) * 0.55;
       }
     }
 
@@ -775,14 +775,14 @@ export function computeAimPreview(
     const targetDirX = tx / tLen;
     const targetDirY = ty / tLen;
 
-    // Trace object ball trajectory cleanly (compact classic length, stops at rails/balls)
+    // Trace object ball trajectory cleanly (short skill-based tip, stops at rails/balls)
     const targetTrace = tracePredictedSegment(
       balls,
       hitBall.x,
       hitBall.y,
       targetDirX,
       targetDirY,
-      115,
+      68,
       [0, hitBall.id]
     );
 
@@ -810,7 +810,7 @@ export function computeAimPreview(
     if (postSpeed > 0.04) {
       cueDeflectX = postCueVx / postSpeed;
       cueDeflectY = postCueVy / postSpeed;
-      const cueGuideLen = clamp(postSpeed * 60, 14, 54);
+      const cueGuideLen = clamp(postSpeed * 42, 12, 38);
       const cueTrace = tracePredictedSegment(
         balls,
         endX,
@@ -889,7 +889,7 @@ export function computeAimPreview(
   const refX = rvx / rLen;
   const refY = rvy / rLen;
 
-  const wallTrace = tracePredictedSegment(balls, endX, endY, refX, refY, 68, [0]);
+  const wallTrace = tracePredictedSegment(balls, endX, endY, refX, refY, 28, [0]);
 
   return {
     startX: cue.x,
