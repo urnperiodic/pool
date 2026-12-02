@@ -1,0 +1,55 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Outfit", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    font-family: var(--font-sans);
+    background-color: #070b11;
+    color: #f1f5f9;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Luxury billiard hall radial spotlight ambiance */
+.billiard-hall-bg {
+  background-color: #070b11;
+  background-image:
+    radial-gradient(ellipse 75% 55% at 50% 42%, rgba(28, 49, 71, 0.42) 0%, rgba(10, 16, 25, 0.78) 58%, rgba(5, 8, 13, 1) 100%),
+    radial-gradient(circle at 50% -10%, rgba(217, 169, 89, 0.08) 0%, transparent 45%);
+}
+
+.lobby-hall-bg {
+  background-color: #070b11;
+  background-image:
+    radial-gradient(ellipse 80% 45% at 50% 0%, rgba(30, 52, 74, 0.34) 0%, transparent 65%),
+    radial-gradient(ellipse 50% 35% at 85% 20%, rgba(196, 146, 67, 0.07) 0%, transparent 60%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

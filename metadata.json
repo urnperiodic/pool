@@ -1,0 +1,8 @@
+{
+  "name": "8 Ball Pool Arena",
+  "description": "Authentic 8 Ball Pool with real-time Socket.IO multiplayer matchmaking, private rooms, and single-player AI bots across Rookie, Pro, and Master difficulty levels.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
